@@ -1,0 +1,43 @@
+name: Auto-merge
+
+# Merges agents' pull requests once CI and the independent reviews have passed. The rules are
+# in .github/scripts/auto-merge.js. It always runs the version on main, never a pull request's.
+
+on:
+  status:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: auto-merge
+
+jobs:
+  merge:
+    if: vars.AUTO_MERGE_AUTHORS != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start CI on main, which a merge by this token doesn't trigger
+      checks: read
+      contents: write
+      issues: read
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          AUTO_MERGE_AUTHORS: ${{ vars.AUTO_MERGE_AUTHORS }}
+        with:
+          script: |
+            const { run } = require('./.github/scripts/auto-merge.js')
+            await run({ github, context, core, authors: process.env.AUTO_MERGE_AUTHORS })

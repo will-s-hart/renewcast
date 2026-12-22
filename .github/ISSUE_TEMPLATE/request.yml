@@ -1,0 +1,23 @@
+name: Request
+description: Ask for a feature, change or piece of documentation
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to be able to do?
+      description: Describe the outbreak question or task, not just the function.
+    validations:
+      required: true
+  - type: textarea
+    id: success
+    attributes:
+      label: How would you know that it works?
+      description: For example, a known answer, a published result or a dataset to try.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Related papers, packages or constraints. Please don't include confidential data.

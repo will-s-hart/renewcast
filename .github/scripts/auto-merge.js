@@ -1,0 +1,74 @@
+// Rules for merging agents' pull requests without a person. See docs/workflow.md.
+
+const BLOCKING_LABELS = ['hold', 'needs-decision']
+// Only the maintainer merges changes to these
+const PROTECTED_PATHS = ['.github/']
+// Changes here need two reviews from different providers, as does the label "math"
+const MATH_PATHS = ['docs/specs/', 'tests/reference/']
+const MAX_FILES = 300
+
+// Reason not to merge, or null if the pull request may be merged
+function blockingReason({ pr, files, statuses, checkRuns, authors, repo }) {
+  if (pr.draft) return 'draft'
+  if (pr.base.ref !== 'main') return 'does not target main'
+  if (!pr.head.repo || pr.head.repo.full_name !== repo) return 'comes from a fork'
+  if (!authors.includes(pr.user.login)) return 'author is not on the auto-merge list'
+  const labels = pr.labels.map((label) => label.name)
+  const blocking = labels.find((name) => BLOCKING_LABELS.includes(name))
+  if (blocking) return `has the label ${blocking}`
+
+  if (files.length > MAX_FILES) return 'changes too many files'
+  const paths = files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))
+  const within = (prefixes) => paths.some((path) => prefixes.some((p) => path.startsWith(p)))
+  if (within(PROTECTED_PATHS)) return 'changes files that the maintainer must approve'
+
+  const ci = checkRuns.filter((c) => c.name === 'ci' && c.app?.slug === 'github-actions')
+  if (!ci.length || !ci.every((c) => c.conclusion === 'success')) return 'CI has not passed'
+
+  const required = ['review/independent']
+  if (labels.includes('math') || within(MATH_PATHS)) required.push('review/second')
+  const providers = []
+  for (const name of required) {
+    const status = statuses.find((s) => s.context === name)
+    if (status?.state !== 'success') return `${name} has not passed`
+    const provider = /\bprovider=(\w+)/.exec(status.description ?? '')?.[1]
+    if (!provider) return `${name} does not name its provider`
+    providers.push(provider.toLowerCase())
+  }
+  if (new Set(providers).size !== providers.length) return 'both reviews use the same provider'
+  return null
+}
+
+async function run({ github, context, core, authors }) {
+  const { owner, repo } = context.repo
+  const authorList = authors.split(',').map((a) => a.trim()).filter(Boolean)
+  const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 })
+  let merged = false
+  for (const pr of prs.sort((a, b) => a.number - b.number)) {
+    const sha = pr.head.sha
+    const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 })
+    // Statuses and checks belong to the exact commit, so a new push needs new reviews
+    const { data: combined } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: sha, per_page: 100 })
+    const { data: checks } = await github.rest.checks.listForRef({ owner, repo, ref: sha, check_name: 'ci', filter: 'latest' })
+    const reason = blockingReason({
+      pr, files, statuses: combined.statuses, checkRuns: checks.check_runs, authors: authorList, repo: `${owner}/${repo}`,
+    })
+    if (reason) {
+      core.info(`#${pr.number}: not merged, ${reason}`)
+      continue
+    }
+    try {
+      // GitHub refuses if the branch has moved on from the reviewed commit
+      await github.rest.pulls.merge({ owner, repo, pull_number: pr.number, sha, merge_method: 'squash' })
+      merged = true
+      core.info(`#${pr.number}: merged`)
+    } catch (error) {
+      core.warning(`#${pr.number}: could not be merged, ${error.message}`)
+    }
+  }
+  if (merged) {
+    await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: 'ci.yml', ref: 'main' })
+  }
+}
+
+module.exports = { blockingReason, run }
