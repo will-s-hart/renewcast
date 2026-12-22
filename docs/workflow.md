@@ -75,7 +75,7 @@ Agents can merge changes to the math without a person, so these checks are requi
 |---|---|---|
 | Pull request | Merge it | Submit a "Request changes" review, or close it to decline |
 | Issue with no pull request | Comment with the choice, such as "Option B" or "Go with the recommendation" | Comment with what you want instead |
-| Release | Merge its pull request, publish the GitHub release, then approve the publishing step | Submit a "Request changes" review on the pull request |
+| Release | Merge its pull request, which publishes it | Submit a "Request changes" review on the pull request |
 | Outside request | Add the `accepted` label | Comment, or close it |
 
 - Answers count only from a person with write access, never from the account that agents share. Releases, scope and protected settings need the maintainer.
@@ -88,7 +88,7 @@ Agents can merge changes to the math without a person, so these checks are requi
 Work reaches `main` only by pull request. A small GitHub workflow merges it once automated tests and the independent-review check pass and it has neither the `hold` nor the `needs-decision` label. Agents do not push to `main` directly.
 
 A person must approve:
-- every release. Publishing uses PyPI's trusted publishing, behind an approval step on GitHub;
+- every release. When the maintainer merges a pull request that raises the version, a workflow publishes it to PyPI, then creates the tag and the GitHub release. A merge by any other account doesn't publish;
 - changes to GitHub workflows, release settings and repository protections;
 - changes to project scope.
 

@@ -56,6 +56,9 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test .github/scripts/auto-merge.test.js
+      - run: python3 .github/scripts/test_release.py
+      # A version without changelog text should fail here, not after the merge
+      - run: python3 .github/scripts/release.py check
 
   # The one check that branch protection and auto-merge look for
   ci:
