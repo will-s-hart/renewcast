@@ -55,18 +55,70 @@ test('merges math reviewed by two providers', () => {
   assert.equal(blockingReason(example({ pr: { labels: labels('math') }, statuses })), null)
 })
 
-test('run merges the reviewed commit, then starts CI on main', async () => {
+// Runs the workflow on one pull request that may merge and one on hold, and records what it does
+async function simulate({ branchSha = 'abc', issues = [], fail = [] } = {}) {
   const calls = []
-  const ok = example()
-  const held = example({ pr: { number: 2, labels: labels('hold') } })
+  const warnings = []
+  const act = (name, describe) => async (a) => {
+    if (fail.includes(name)) throw new Error('refused')
+    calls.push([name, ...describe(a)])
+  }
+  const head = (ref) => ({ sha: 'abc', ref, repo: { full_name: 'o/r' } })
+  const ok = example({ pr: { head: head('issue-7') } })
+  const held = example({ pr: { number: 2, labels: labels('hold'), head: head('issue-8') } })
+  const refs = [{ ref: 'refs/heads/issue-70', object: { sha: 'abc' } }]
+  if (branchSha) refs.push({ ref: 'refs/heads/issue-7', object: { sha: branchSha } })
   const rest = {
-    pulls: { list: 'list', listFiles: 'files', merge: async (a) => calls.push(['merge', a.pull_number, a.sha]) },
+    pulls: { list: 'list', listFiles: 'files', merge: act('merge', (a) => [a.pull_number, a.sha]) },
     repos: { getCombinedStatusForRef: async () => ({ data: { statuses: ok.statuses } }) },
     checks: { listForRef: async () => ({ data: { check_runs: ok.checkRuns } }) },
-    actions: { createWorkflowDispatch: async (a) => calls.push(['ci', a.ref]) },
+    issues: { update: act('close', (a) => [a.issue_number, a.state]) },
+    git: { listMatchingRefs: async () => ({ data: refs }), deleteRef: act('delete', (a) => [a.ref]) },
+    actions: { createWorkflowDispatch: act('ci', (a) => [a.ref]) },
   }
-  const github = { rest, paginate: async (method) => (method === 'list' ? [held.pr, ok.pr] : ok.files) }
-  const core = { info() {}, warning() {} }
+  const github = {
+    rest,
+    paginate: async (method) => (method === 'list' ? [held.pr, ok.pr] : ok.files),
+    graphql: async () => ({ repository: { pullRequest: { closingIssuesReferences: { nodes: issues } } } }),
+  }
+  const core = { info() {}, warning: (message) => warnings.push(message) }
   await run({ github, core, context: { repo: { owner: 'o', repo: 'r' } }, authors: 'bot, other' })
-  assert.deepEqual(calls, [['merge', 1, 'abc'], ['ci', 'main']])
+  return { calls, warnings }
+}
+const issue = (number, state = 'OPEN', nameWithOwner = 'o/r') => ({ number, state, repository: { nameWithOwner } })
+const merge = ['merge', 1, 'abc']
+const deleteBranch = ['delete', 'heads/issue-7']
+const ci = ['ci', 'main']
+
+test('run merges the reviewed commit, tidies up, then starts CI on main', async () => {
+  const { calls, warnings } = await simulate({ issues: [issue(7)] })
+  assert.deepEqual(calls, [merge, ['close', 7, 'closed'], deleteBranch, ci])
+  assert.deepEqual(warnings, [])
+})
+
+test('closes only open issues in this repository', async () => {
+  const { calls } = await simulate({ issues: [issue(7, 'CLOSED'), issue(8, 'OPEN', 'x/y'), issue(9)] })
+  assert.deepEqual(calls, [merge, ['close', 9, 'closed'], deleteBranch, ci])
+})
+
+test('keeps a branch with newer commits', async () => {
+  assert.deepEqual((await simulate({ branchSha: 'def' })).calls, [merge, ci])
+})
+
+test('accepts that GitHub already deleted the branch', async () => {
+  const { calls, warnings } = await simulate({ branchSha: null })
+  assert.deepEqual(calls, [merge, ci])
+  assert.deepEqual(warnings, [])
+})
+
+test('a failed tidy-up only warns', async () => {
+  const { calls, warnings } = await simulate({ issues: [issue(7)], fail: ['close', 'delete'] })
+  assert.deepEqual(calls, [merge, ci])
+  assert.equal(warnings.length, 2)
+})
+
+test('a failed merge closes and deletes nothing', async () => {
+  const { calls, warnings } = await simulate({ issues: [issue(7)], fail: ['merge'] })
+  assert.deepEqual(calls, [])
+  assert.equal(warnings.length, 1)
 })

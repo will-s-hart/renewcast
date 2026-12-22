@@ -39,6 +39,50 @@ function blockingReason({ pr, files, statuses, checkRuns, authors, repo }) {
   return null
 }
 
+// GitHub didn't do these two steps after a merge by the workflow's token. A failure here only
+// leaves something to tidy up, so it never stops the other merges.
+async function cleanUp({ github, core, owner, repo, pr }) {
+  const attempt = async (what, action) => {
+    try {
+      await action()
+    } catch (error) {
+      core.warning(`#${pr.number}: could not ${what}, ${error.message}`)
+    }
+  }
+  await attempt('close its issues', async () => {
+    const { repository } = await github.graphql(
+      `query ($owner: String!, $repo: String!, $number: Int!) {
+        repository(owner: $owner, name: $repo) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } }
+          }
+        }
+      }`,
+      { owner, repo, number: pr.number },
+    )
+    for (const issue of repository.pullRequest.closingIssuesReferences.nodes) {
+      if (issue.state !== 'OPEN' || issue.repository.nameWithOwner !== `${owner}/${repo}`) continue
+      await github.rest.issues.update({
+        owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed',
+      })
+      core.info(`#${pr.number}: closed issue #${issue.number}`)
+    }
+  })
+  await attempt('delete its branch', async () => {
+    const ref = `heads/${pr.head.ref}`
+    const { data: refs } = await github.rest.git.listMatchingRefs({ owner, repo, ref })
+    const branch = refs.find((r) => r.ref === `refs/${ref}`)
+    if (!branch) return
+    // Keep a branch that has gained commits since the merge
+    if (branch.object.sha !== pr.head.sha) {
+      core.info(`#${pr.number}: kept its branch, which has newer commits`)
+      return
+    }
+    await github.rest.git.deleteRef({ owner, repo, ref })
+    core.info(`#${pr.number}: deleted its branch`)
+  })
+}
+
 async function run({ github, context, core, authors }) {
   const { owner, repo } = context.repo
   const authorList = authors.split(',').map((a) => a.trim()).filter(Boolean)
@@ -64,7 +108,9 @@ async function run({ github, context, core, authors }) {
       core.info(`#${pr.number}: merged`)
     } catch (error) {
       core.warning(`#${pr.number}: could not be merged, ${error.message}`)
+      continue
     }
+    await cleanUp({ github, core, owner, repo, pr })
   }
   if (merged) {
     await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: 'ci.yml', ref: 'main' })

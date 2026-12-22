@@ -24,8 +24,8 @@ jobs:
     permissions:
       actions: write # start CI on main, which a merge by this token doesn't trigger
       checks: read
-      contents: write
-      issues: read
+      contents: write # merge, and delete the merged branch
+      issues: write # close the issues that a merged pull request resolves
       pull-requests: write
       statuses: read
     steps:
