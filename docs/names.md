@@ -48,6 +48,7 @@ In serial-interval models, transmission and onset are treated as one event, coun
 | Infection of infector to infection of infectee | `generation_time` | |
 | Onset to report | `onset_to_report` | |
 | Infection to report | `infection_to_report` | |
+| Daily probabilities in a `Delay`, starting at `first_lag` | `pmf_vec` | `prob` |
 
 ## Transmission
 
@@ -72,6 +73,19 @@ All are probabilities of an event after the last day of data.
 | Transmission never dies out | `sustained_transmission_risk` | `"sustained"` |
 | At least one more reported case | `additional_report_risk` | `"reports"` |
 
+## Model parts and priors
+
+The [model design](decisions/0003-model-design.md) distinguishes a description of R from the daily values it produces.
+
+| Concept | Name |
+|---|---|
+| Model description before fitting (`Model`) | `model` |
+| Part that supplies daily R, such as `ConstantReproductionNumber` | `reproduction_number_model` |
+| Distribution for an unknown parameter, such as `LognormalPrior` | `prior` |
+| Median on the parameter's original scale | `median` |
+| 2.5th percentile on that scale | `percentile_2_5` |
+| Model, observations and inference results together | `fit` |
+
 ## Model choices
 
 | Choice | Values |
@@ -81,7 +95,7 @@ All are probabilities of an event after the last day of data.
 
 The documentation may use the short names SSE, SSI and SSD, and SO for symptom-onset models, after defining them. Code uses the values above.
 
-## Time
+## Time and groups
 
 | Concept | Name |
 |---|---|
@@ -89,6 +103,8 @@ The documentation may use the short names SSE, SSI and SSD, and SO for symptom-o
 | Last day of data, $T$ | `last_data_day` |
 | Number of days of data | `n_days` |
 | Smallest delay that a distribution allows | `first_lag` |
+| Region or other series within an analysis | `group` |
+| Number of groups, including when there is only one | `n_groups` |
 
 ## Function verbs
 
