@@ -28,6 +28,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           version=$(python3 .github/scripts/release.py version "$BEFORE")
+          if [ -n "$version" ]; then
+            tag=$(git ls-remote origin "refs/tags/v$version")
+            if [ -n "$tag" ]; then
+              echo "::error::Not published: the tag v$version already exists"
+              exit 1
+            fi
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version to release: ${version:-none}"
 
