@@ -67,11 +67,25 @@ Agents can merge changes to the math without a person, so these checks are requi
 
 - Agents raise a decision by labeling the issue `needs-decision` and giving the options, a recommendation and a default.
 - At most five are open at once.
-- After seven days the default applies, except for releases, scope changes and the protected settings listed below.
+- After seven days without an answer the default applies, except for releases, scope changes, the protected settings listed below, and issues that say it doesn't.
+
+**How to answer.** Merging approves a pull request. A comment answers anything else.
+
+| Waiting for a person | To approve | To ask for changes or decline |
+|---|---|---|
+| Pull request | Merge it | Submit a "Request changes" review, or close it to decline |
+| Issue with no pull request | Comment with the choice, such as "Option B" or "Go with the recommendation" | Comment with what you want instead |
+| Release | Merge its pull request, publish the GitHub release, then approve the publishing step | Submit a "Request changes" review on the pull request |
+| Outside request | Add the `accepted` label | Comment, or close it |
+
+- Answers count only from a person with write access, never from the account that agents share. Releases, scope and protected settings need the maintainer.
+- People don't need to change the `needs-decision` label. The Lead acts on the answer, records it on the issue and updates the label. If the answer is unclear or asks a question, the Lead replies and the issue keeps waiting.
+- Removing a label, reacting to a comment or submitting an "Approve" review is not approval.
+- To stop any pull request from merging automatically, add the `hold` label.
 
 ## Merging and releases
 
-Work reaches `main` only by pull request. A small GitHub workflow merges it once automated tests and the independent-review check pass and no `hold` label is present. Agents do not push to `main` directly.
+Work reaches `main` only by pull request. A small GitHub workflow merges it once automated tests and the independent-review check pass and it has neither the `hold` nor the `needs-decision` label. Agents do not push to `main` directly.
 
 A person must approve:
 - every release. Publishing uses PyPI's trusted publishing, behind an approval step on GitHub;
