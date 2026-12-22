@@ -1,16 +1,39 @@
 name: Release
 
-# Runs when the maintainer publishes a GitHub release. Publishing also waits for their approval
-# in the "pypi" environment. No caches or stored credentials are used.
+# Publishes to PyPI when the maintainer merges a pull request that raises the version. That merge
+# is the approval, so a merge by any other account, including auto-merge, never publishes.
+# The "pypi" environment only accepts runs on main. No caches or stored credentials are used.
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
+  check:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(python3 .github/scripts/release.py version "$BEFORE")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version to release: ${version:-none}"
+
   build:
+    needs: check
+    if: needs.check.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -18,17 +41,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the tag matches the package version
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          test "$TAG" = "v$version"
       - run: pipx run build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
+      - name: Test the built package, installed with pip
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl pytest pytest-cov
+          "$RUNNER_TEMP/venv/bin/pytest" --no-cov
 
   publish:
     needs: build
@@ -42,3 +64,22 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the GitHub release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          python3 .github/scripts/release.py notes > "$RUNNER_TEMP/notes.md"
+          prerelease=()
+          if [[ "$VERSION" =~ [a-z] ]]; then prerelease=(--prerelease); fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${prerelease[@]}"
