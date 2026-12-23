@@ -10,6 +10,8 @@ Renewal-equation modeling of infectious disease outbreaks, in Python.
 - estimate the risk of further cases, of sustained transmission and of further reports, for example at the apparent end of an outbreak;
 - simulate and forecast outbreaks under different scenarios.
 
+Read the [documentation](https://renewcast.readthedocs.io).
+
 See the [roadmap](https://github.com/will-s-hart/renewcast/blob/main/docs/roadmap.md) for the plan, and [related packages](https://github.com/will-s-hart/renewcast/blob/main/docs/related-packages.md) for tools you can use today.
 
 ## How this package is developed
