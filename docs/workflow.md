@@ -11,7 +11,7 @@ Most development will be done by AI agents working through GitHub issues and pul
 | **Builder** | Takes one ready issue to a pull request with tests and documentation | Choose its own work outside the queue |
 | **Reviewer** | Runs the code and tests the claims in a fresh session, then passes the change or requests changes | Review work it wrote |
 | **Validator** | Runs slow checks: simulation recovery, reference results, other packages | Change a reference value to make a check pass |
-| **Steward** | Weekly audit of progress, drift and process, and a short digest | Add features |
+| **Steward** | Weekly audit of progress, drift and process, a short digest, and proposed changes to how the project works | Add features, or merge its own proposals |
 
 Changes to math, reference results or the public interface are always reviewed by a model from a different provider than the one that wrote them, so that both are less likely to share the same mistakes. The same applies to specifications. Routine changes may be reviewed by the same provider, but always in a fresh session. Derivations, specifications and reviews use the strongest models.
 
@@ -21,7 +21,7 @@ Each open issue has exactly one state label.
 
 | State | Meaning | Who moves it on |
 |---|---|---|
-| `needs-triage` | New | Lead |
+| `needs-triage` | New | Lead, or the Steward if also labeled `process` |
 | `needs-spec` | Needs math or design first | Scientist |
 | `ready` | Can be built now | Builder |
 | `in-progress` | Assigned, with a draft pull request | Builder |
@@ -42,6 +42,7 @@ Each open issue has exactly one state label.
 ## Keeping progress real
 
 - **Limited work in progress.** At most three agent pull requests are open. At the limit, builders finish existing work instead of starting more.
+- **Waiting for a person.** Pull requests labeled `needs-decision` don't count toward that limit.
 - **Milestone first.** At least three of every four merged changes serve the current milestone.
 - **Hard tasks first.** The Lead marks the riskiest ready issue as next. Builders take it unless it is blocked.
 - **Three attempts.** After three failed attempts, the issue becomes `blocked` with a note on what was tried.
@@ -90,7 +91,10 @@ Work reaches `main` only by pull request. A small GitHub workflow merges it once
 A person must approve:
 - every release. When the maintainer merges a pull request that raises the version, a workflow publishes it to PyPI, then creates the tag and the GitHub release. A merge by any other account doesn't publish;
 - changes to GitHub workflows, release settings and repository protections;
+- changes to how the project works: this page and the skills in `.agents/`. Automatic merging leaves these to the maintainer;
 - changes to project scope.
+
+**Changing how the project works.** The Steward proposes these changes in its weekly audit, as pull requests labeled `needs-decision` with one topic each. Each gives its evidence, the expected effect and how to tell whether it worked. A reviewer in a fresh session checks it first and may use the same provider. Other agents open an issue labeled `process` instead. `AGENTS.md` is different: any agent may update it as the project grows, through the usual review.
 
 **Known weakness.** The agents share one GitHub account, so GitHub cannot tell the author from the reviewer. The review check relies on agents following instructions, and on reviewers stating truthfully which provider and model they are. The steward compares reviews with run records each week. A stronger option is a separate GitHub App that only reviewers can use. It is planned before release 0.1.
 
