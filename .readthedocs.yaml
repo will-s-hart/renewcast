@@ -1,0 +1,16 @@
+version: 2
+
+build:
+  os: ubuntu-26.04
+  tools:
+    python: "latest" # required by Read the Docs, but pixi supplies the Python used
+  jobs:
+    create_environment:
+      - asdf plugin add pixi
+      - asdf install pixi latest
+      - asdf global pixi latest
+    install:
+      - pixi install -e docs --locked
+    build:
+      html:
+        - pixi run -e docs sphinx-build -T -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html
