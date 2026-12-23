@@ -1,8 +1,8 @@
 // Rules for merging agents' pull requests without a person. See docs/workflow.md.
 
 const BLOCKING_LABELS = ['hold', 'needs-decision']
-// Only the maintainer merges changes to these
-const PROTECTED_PATHS = ['.github/']
+// Only the maintainer merges changes to these. The last three hold the agents' own procedures
+const PROTECTED_PATHS = ['.github/', '.agents/', '.claude/', 'docs/workflow.md']
 // Changes here need two reviews from different providers, as does the label "math"
 const MATH_PATHS = ['docs/specs/', 'tests/reference/']
 const MAX_FILES = 300
