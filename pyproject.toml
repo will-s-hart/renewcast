@@ -20,6 +20,7 @@ classifiers = [
 dependencies = ["numpy", "nutpie", "pymc>=6", "scipy", "xarray"]
 
 [project.urls]
+Documentation = "https://renewcast.readthedocs.io"
 Repository = "https://github.com/will-s-hart/renewcast"
 
 [tool.hatch.build.targets.sdist]
@@ -67,6 +68,7 @@ python = "3.14.*"
 [tool.pixi.environments]
 default = { features = ["test", "checks", "docs"], solve-group = "default" }
 test = { features = ["test"], solve-group = "default" }
+docs = { features = ["docs"], solve-group = "default" }
 py312 = { features = ["py312", "test"], solve-group = "py312" }
 py314 = { features = ["py314", "test"], solve-group = "py314" }
 
