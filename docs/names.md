@@ -33,6 +33,8 @@ Allowed abbreviations: `rng` (random generator), `pmf`, `cdf`, `n_` (number of),
 | Onsets that have been reported, by day of onset | $D_t$ | `reported_onset_counts` | `reported_incidence` |
 | Onsets that have not been reported | $U_t$ | `unreported_onset_counts` | `unreported_incidence` |
 | Reports, by day of report | | `report_counts` | |
+| Direct infections after $T$ from people with onset by $T$ | $N_{\mathrm{rem}}$ | `remaining_infection_count` | |
+| People infected by $T$ with onset after $T$ | $N_{\mathrm{inc}}$ | `incubating_count` | |
 
 `reported_onset_counts` and `report_counts` count the same people on different days. Confusing them would shift results by the reporting delay.
 
@@ -58,9 +60,12 @@ In serial-interval models, transmission and onset are treated as one event, coun
 | Infectiousness of the cases with onset on one day (SSI) | $Y_t$ | `cohort_infectiousness` | `cohort_inf` |
 | Infectiousness on a day after event-level variation (SSE) | $Z_t$ | `realized_infectiousness` | `total_inf` |
 | Expected infections on a day | $\mu_t$ | `expected_infections` | `expected_infection_incidence_local` |
-| Expected onsets on a day | | `expected_onsets` | `expected_incidence_local` |
+| Expected onsets on a day | $m_v$ | `expected_onsets` | `expected_incidence_local` |
 | Infectiousness still to come from existing cases | $\Lambda^{(\mathrm{rem})}$ | `remaining_infectiousness` | `remaining_inf` |
+| Expected direct infections after $T$ from people with onset by $T$ | $M$ | `expected_remaining_infections` | |
+| Expected number still incubating at $T$ with onset on day $v$ | $h_v$ | `expected_incubating_by_onset` | |
 | Expected number infected but not yet showing symptoms | $\bar N^{(\mathrm{inc})}$ | `expected_incubating` | `expected_incubating` |
+| Probability a person with onset on day $v$ infects nobody | $q_v$ | `zero_offspring_probability` | |
 
 ## Risks
 
