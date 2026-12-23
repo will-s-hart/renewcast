@@ -55,9 +55,34 @@ The fit keeps the model, observed counts and ArviZ results together.
 Each draw gives the probability of at least one more onset, conditional on
 the onset history through day 5, that draw's parameters and R fixed at 0.8
 from day 6 onward. Average the probabilities over chains and draws for the
-posterior risk. Omitting `future_reproduction_number` is an error even when
-fitted R is constant. For a varying path, the first entry on the day axis
-applies to $T+1$. Reject paths that end before the last required day.
+posterior risk.
+
+### Choose future R
+
+Always supply `future_reproduction_number`, even for a constant fit.
+To hold each draw's last R, take the last day from the fit's xarray
+posterior dataset. This keeps the chain, draw and group coordinates.
+
+```python
+last_reproduction_number_da = fit.posterior["reproduction_number"].isel(
+    day=-1, drop=True
+)
+additional_case_risk_da = renewcast.compute_additional_case_risk(
+    fit=fit, future_reproduction_number=last_reproduction_number_da
+)
+```
+
+Select an earlier day instead to return to that day's R. Keep each value
+paired with its fitted history. Substituting the posterior mean for every
+draw can change the average risk.
+
+Supply a scalar or an xarray DataArray with the axes in the array order
+table. All values must be finite and nonnegative. A shared value or path
+applies to all draws and groups. A value without a day axis applies to
+every future day. Paths start at $T+1$ and cover consecutive days through
+at least the last day the risk calculation needs. Reject gaps and short
+paths. For per-draw inputs, check that the chain, draw and group coordinates
+match the fit exactly, including their order, before stacking draws.
 See [risk conventions](0002-risk-conventions.md).
 
 ### Change timing
@@ -121,6 +146,13 @@ weekly_model = replace(
 ```
 
 Simulation and risk use numeric R values. They never call the PyMC function.
+To continue a custom model, construct the future path from each draw's
+fitted parameters and any future covariates. For the weekly example with
+data through Saturday (day 5), use half that draw's
+`weekday_reproduction_number` on Sunday (day 6) and its full value on
+Monday (day 7). Repeat the weekly pattern for each group over the required
+days. For a stochastic model, sample future changes conditional on each
+draw's final state using an explicit `rng`.
 
 ## Days and lags
 
@@ -133,11 +165,18 @@ until tomorrow at the earliest. In the serial-interval model only earlier
 onsets can cause today's infections. In both models a child's onset
 strictly follows its parent's onset.
 
+A zero on day 0 is valid if all later counts are zero. Reject an impossible
+history before fitting and identify the first impossible day. Examples
+include an onset on day 1 with no initial onsets, or with a serial interval
+starting at lag 2. The [Poisson specification](https://github.com/will-s-hart/renewcast/issues/3)
+will cover zero counts and zero infectiousness in the likelihood.
+
 `Delay` stores a nonempty vector of finite, nonnegative daily probabilities
 summing to one and an explicit integer `first_lag`. Entry `pmf_vec[i]` belongs
 to lag `first_lag + i`. Mass outside the vector is zero. Later starts are
-valid. Preserve the offset, including when truncating a tail, and report
-the mass removed.
+valid. When truncating a tail, preserve the offset, report the mass removed
+and rescale the retained probabilities to sum to one. Reject truncation
+that leaves no mass.
 
 | Delay | Earliest allowed first lag in days |
 |---|---|
@@ -160,6 +199,10 @@ for later models.
 | `onset_counts_by_group`, `reproduction_number_by_group` | group, day |
 | `reproduction_number_by_group_samples`, `onset_counts_by_group_samples` | draw, group, day |
 | Posterior daily R in xarray | chain, draw, group, day |
+| `future_reproduction_number`, shared value | scalar |
+| `future_reproduction_number`, shared path | day |
+| `future_reproduction_number`, value per draw and group | chain, draw, group |
+| `future_reproduction_number`, path per draw and group | chain, draw, group, day |
 | `additional_case_risk_da` for one $T$ | chain, draw, group, with scalar coordinate `last_data_day` |
 
 Promote a single series to one row at entry. Keep that group axis even for
@@ -176,14 +219,26 @@ package. No module imports through the package root.
 
 | Module | May import | Responsibility |
 |---|---|---|
-| `delays.py` | none | Delay validation and discretization |
+| `delays.py` | none | Validate, discretize and apply lag weights |
 | `model.py` | `delays` | Model descriptions, priors and timing reduction |
 | `results.py` | `model` | Fit data and conversions between xarray and numeric arrays |
 | `likelihood.py` | `model`, `delays` | All likelihood terms, including the PyMC and numeric forms |
 | `simulation.py` | `model`, `delays`, `results` | Simulate directly from the generative model with `rng` |
 | `risk.py` | `model`, `delays`, `results`, `simulation` | All risk formulas and simulation estimators |
+| `estimation.py` | `model`, `delays` | Fast windowed R estimate for a fixed serial interval |
 | `fitting.py` | `model`, `results`, `likelihood` | Build R, fit and diagnose |
 | `__init__.py` | all above | Export the public interface |
+
+The [fast estimator](https://github.com/will-s-hart/renewcast/issues/6)
+takes a gamma prior directly, for example
+`prior=renewcast.GammaPrior(mean=5.0, sd=5.0)`. Define this prior in
+`model.py`. Both inputs are finite and positive, in secondary infections
+per primary case. This route needs neither a `Model` nor a PyMC fit.
+
+Likelihood and risk share the operation that applies a delay to a series
+in `delays.py`, including its first lag. Each computes expected infections
+by multiplying the resulting infectiousness by daily R. Simulation draws
+events directly so it can independently check both calculations.
 
 Require 100% line coverage in **`likelihood.py` and `risk.py`**, including
 their private helpers. Keep PyMC, PyTensor and nutpie imports local to

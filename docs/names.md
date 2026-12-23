@@ -82,6 +82,8 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 | Model description before fitting (`Model`) | `model` |
 | Part that supplies daily R, such as `ConstantReproductionNumber` | `reproduction_number_model` |
 | Distribution for an unknown parameter, such as `LognormalPrior` | `prior` |
+| Prior mean on the parameter's original scale | `mean` |
+| Prior standard deviation on that scale | `sd` |
 | Median on the parameter's original scale | `median` |
 | 2.5th percentile on that scale | `percentile_2_5` |
 | Model, observations and inference results together | `fit` |
