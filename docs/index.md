@@ -2,7 +2,7 @@
 
 Renewal-equation modeling of infectious disease outbreaks.
 
-renewcast is at the planning stage and cannot be used yet. The [roadmap](roadmap.md) describes what it will do.
+renewcast is in early development. The [roadmap](roadmap.md) describes the planned modeling tools.
 
 To check which version is installed, import `renewcast` and print `renewcast.__version__`.
 
@@ -10,6 +10,7 @@ To check which version is installed, import `renewcast` and print `renewcast.__v
 :maxdepth: 1
 
 roadmap
+delays
 validation
 related-packages
 workflow

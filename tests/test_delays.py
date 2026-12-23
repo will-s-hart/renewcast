@@ -25,7 +25,7 @@ def test_delay_maps_daily_probabilities_to_lags(first_lag, pmf_vec, expected_by_
 
 def test_first_lag_is_required():
     with pytest.raises(TypeError, match="first_lag"):
-        Delay(pmf_vec=[1.0])
+        Delay(pmf_vec=[1.0])  # ty: ignore[missing-argument]
 
 
 @pytest.mark.parametrize("first_lag", [1.5, 1.0, True, np.bool_(False)])
@@ -64,6 +64,8 @@ def test_delay_keeps_its_own_read_only_probabilities():
     assert delay.compute_probability(lag=np.int64(2)) == 0.25
     with pytest.raises(ValueError, match="read-only"):
         delay.pmf_vec[0] = 0.0
+    with pytest.raises(ValueError, match="WRITEABLE"):
+        delay.pmf_vec.setflags(write=True)
 
 
 def test_accepts_rounding_at_input_precision():
@@ -118,6 +120,6 @@ def test_methods_require_integer_lags():
     delay = Delay(first_lag=0, pmf_vec=[1.0])
 
     with pytest.raises(TypeError, match="lag.*integer"):
-        delay.compute_probability(lag=0.5)
+        delay.compute_probability(lag=0.5)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="last_lag.*integer"):
-        delay.truncate(last_lag=0.5)
+        delay.truncate(last_lag=0.5)  # ty: ignore[invalid-argument-type]
