@@ -202,11 +202,12 @@ def _simulate_days(
     start_day = (
         0 if historical_reproduction_number_vec is None else len(onset_counts_vec)
     )
-    n_days = start_day + len(reproduction_number_vec)
-    # Rows are independent runs. Keep observed parents in the onset calendar.
+    # Rows are runs. Column 0 is start_day. All runs share one observed history.
+    n_days = len(reproduction_number_vec)
     onset_counts_mat = np.zeros((n_draws, n_days), dtype=np.int64)
-    onset_counts_mat[:, : len(onset_counts_vec)] = onset_counts_vec
-    if historical_reproduction_number_vec is not None:
+    if historical_reproduction_number_vec is None:
+        onset_counts_mat[:, 0] = onset_counts_vec[0]
+    else:
         _schedule_pending(
             onset_counts_vec=onset_counts_vec,
             reproduction_number_vec=historical_reproduction_number_vec,
@@ -216,25 +217,29 @@ def _simulate_days(
             rng=rng,
         )
 
-    infection_counts_mat = np.zeros(
-        (n_draws, len(reproduction_number_vec)), dtype=np.int64
-    )
+    infection_counts_mat = np.zeros_like(onset_counts_mat)
     draw_vec = np.arange(n_draws)
-    for day, reproduction_number in enumerate(reproduction_number_vec, start_day):
+    for day, reproduction_number in enumerate(reproduction_number_vec):
         if reproduction_number == 0:
             continue
         # Today's scheduled onsets are already present. For serial intervals
         # only earlier parents contribute, and new onsets are added below.
-        infection_counts_samples = infection_counts_mat[:, day - start_day]
+        infection_counts_samples = infection_counts_mat[:, day]
         for lag, weight in enumerate(
             onset_to_transmission.pmf_vec, onset_to_transmission.first_lag
         ):
-            if lag > day:
+            parent_day = start_day + day - lag
+            if parent_day < 0:
                 break
             if weight == 0:
                 continue
             # Repeat each draw index once per parent for fresh per-person draws.
-            parent_draw_vec = np.repeat(draw_vec, onset_counts_mat[:, day - lag])
+            if parent_day < start_day:
+                parent_draw_vec = np.repeat(draw_vec, onset_counts_vec[parent_day])
+            else:
+                parent_draw_vec = np.repeat(
+                    draw_vec, onset_counts_mat[:, parent_day - start_day]
+                )
             offspring_vec = rng.poisson(
                 reproduction_number * weight, size=parent_draw_vec.size
             )
@@ -256,7 +261,7 @@ def _simulate_days(
             1,
         )
 
-    return infection_counts_mat[:, None, :], onset_counts_mat[:, None, start_day:]
+    return infection_counts_mat[:, None, :], onset_counts_mat[:, None, :]
 
 
 def _timing_delays(
@@ -327,7 +332,7 @@ def _schedule_pending(
                 continue
             if onset_day < start_day:
                 possible_vec[onset_day] = True
-            elif onset_day < n_days:
+            else:
                 pending.append(
                     (onset_day, reproduction_number * infectiousness * probability)
                 )
@@ -338,5 +343,9 @@ def _schedule_pending(
             f"Check onset_counts_vec and R. No possible source for onsets on day {impossible_vec[0]}."
         )
 
+    # Draw every pending cell so extending the future path with the same
+    # generator state leaves the earlier simulated days unchanged.
     for onset_day, expected_count in pending:
-        onset_counts_mat[:, onset_day] += rng.poisson(expected_count, size=n_draws)
+        pending_samples = rng.poisson(expected_count, size=n_draws)
+        if onset_day - start_day < n_days:
+            onset_counts_mat[:, onset_day - start_day] += pending_samples

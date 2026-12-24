@@ -134,6 +134,27 @@ def test_observed_parent_after_a_trailing_zero():
     )
 
 
+def test_extending_future_path_preserves_seeded_continuation():
+    def run(*, future_reproduction_number_vec):
+        return simulate_continuation(
+            onset_counts_vec=[1, 1],
+            reproduction_number_vec=[2, 0.8],
+            future_reproduction_number_vec=future_reproduction_number_vec,
+            n_draws=30,
+            rng=np.random.default_rng(51),
+            **SYMPTOM_ONSET,
+        )
+
+    for short_by_group_samples, long_by_group_samples in zip(
+        run(future_reproduction_number_vec=[1]),
+        run(future_reproduction_number_vec=[1, 1, 1]),
+        strict=True,
+    ):
+        np.testing.assert_array_equal(
+            short_by_group_samples, long_by_group_samples[:, :, :1]
+        )
+
+
 def test_pending_onsets_can_transmit_on_their_onset_day():
     infection_counts_by_group_samples, onset_counts_by_group_samples = (
         simulate_continuation(
