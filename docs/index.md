@@ -11,6 +11,7 @@ To check which version is installed, import `renewcast` and print `renewcast.__v
 
 roadmap
 delays
+likelihood
 validation
 related-packages
 workflow
