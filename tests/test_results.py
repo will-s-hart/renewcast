@@ -94,7 +94,9 @@ def test_stack_last_fitted_day_and_per_draw_paths(posterior_da):
         last_required_day=4,
     )
     history_samples = _stack_reproduction_number(posterior_da=posterior_da)
-    expected_samples = np.array([[3, 6], [9, 12], [15, 18], [21, 24], [27, 30], [33, 36]])
+    expected_samples = np.array(
+        [[3, 6], [9, 12], [15, 18], [21, 24], [27, 30], [33, 36]]
+    )
     np.testing.assert_array_equal(value_samples, expected_samples)
     np.testing.assert_array_equal(value_samples, history_samples[:, :, -1])
 
@@ -189,7 +191,7 @@ def test_reject_unsupported_future_dimensions(posterior_da):
         with pytest.raises(ValueError, match="scalar or a DataArray"):
             _stack_future_reproduction_number(
                 posterior_da=posterior_da,
-                future_reproduction_number=invalid_future,
+                future_reproduction_number=invalid_future,  # ty: ignore[invalid-argument-type]
                 last_required_day=3,
             )
 
@@ -214,7 +216,9 @@ def test_restore_result_keeps_labels_and_zero_count_last_day(posterior_ds, n_gro
     posterior_ds = posterior_ds.isel(group=slice(n_groups))
     assert (posterior_ds["onset_counts"].isel(day=-1) == 0).all()
     posterior_da = posterior_ds["reproduction_number"]
-    result_samples = _stack_reproduction_number(posterior_da=posterior_da)[:, :, -1] / 36
+    result_samples = (
+        _stack_reproduction_number(posterior_da=posterior_da)[:, :, -1] / 36
+    )
     expected_da = xr.DataArray(
         np.array([[[3, 6], [9, 12], [15, 18]], [[21, 24], [27, 30], [33, 36]]]) / 36,
         dims=("chain", "draw", "group"),
@@ -226,7 +230,9 @@ def test_restore_result_keeps_labels_and_zero_count_last_day(posterior_ds, n_gro
         },
     ).isel(group=slice(n_groups))
     xr.testing.assert_identical(
-        _restore_result(posterior_da=posterior_da, result_by_group_samples=result_samples),
+        _restore_result(
+            posterior_da=posterior_da, result_by_group_samples=result_samples
+        ),
         expected_da,
     )
 
