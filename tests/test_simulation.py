@@ -1,17 +1,26 @@
 import subprocess
 import sys
+from typing import Literal, NotRequired, TypedDict
 
 import numpy as np
 import pytest
 
 from renewcast import Delay, simulate_continuation, simulate_outbreak
 
-SYMPTOM_ONSET = {
+
+class TimingInputs(TypedDict):
+    timing: Literal["symptom_onset", "serial_interval"]
+    incubation_period: NotRequired[Delay]
+    onset_to_transmission: NotRequired[Delay]
+    serial_interval: NotRequired[Delay]
+
+
+SYMPTOM_ONSET: TimingInputs = {
     "timing": "symptom_onset",
     "incubation_period": Delay(first_lag=1, pmf_vec=[0.25, 0.75]),
     "onset_to_transmission": Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
 }
-SERIAL_INTERVAL = {
+SERIAL_INTERVAL: TimingInputs = {
     "timing": "serial_interval",
     "serial_interval": Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
 }
@@ -146,6 +155,24 @@ def test_pending_onsets_can_transmit_on_their_onset_day():
     np.testing.assert_array_equal(infection_counts_by_group_samples[:, 0, 1], 0)
 
 
+def test_leading_zeros_preserve_pending_onset_day():
+    infection_counts_by_group_samples, onset_counts_by_group_samples = (
+        simulate_continuation(
+            timing="symptom_onset",
+            incubation_period=Delay(first_lag=1, pmf_vec=[0, 1]),
+            onset_to_transmission=Delay(first_lag=0, pmf_vec=[0, 1]),
+            onset_counts_vec=[1, 0],
+            reproduction_number_vec=[1, 2],
+            future_reproduction_number_vec=[1, 1],
+            n_draws=30,
+            rng=np.random.default_rng(24),
+        )
+    )
+    np.testing.assert_array_equal(infection_counts_by_group_samples, 0)
+    np.testing.assert_array_equal(onset_counts_by_group_samples[:, 0, 0], 0)
+    assert onset_counts_by_group_samples[:, 0, 1].any()
+
+
 @pytest.mark.parametrize(
     ("history", "path", "delays", "day"),
     [
@@ -156,15 +183,17 @@ def test_pending_onsets_can_transmit_on_their_onset_day():
     ],
 )
 def test_first_impossible_onset(history, path, delays, day):
+    rng = np.random.default_rng(10)
     with pytest.raises(ValueError, match=f"day {day}"):
         simulate_continuation(
             onset_counts_vec=history,
             reproduction_number_vec=path,
             future_reproduction_number_vec=[1],
             n_draws=1,
-            rng=np.random.default_rng(10),
+            rng=rng,
             **delays,
         )
+    assert rng.random() == np.random.default_rng(10).random()
 
 
 @pytest.mark.parametrize(
@@ -181,7 +210,7 @@ def test_first_impossible_onset(history, path, delays, day):
         ({"reproduction_number_vec": [np.inf]}, "reproduction_number_vec"),
         ({"reproduction_number_vec": ["1"]}, "reproduction_number_vec"),
         ({"timing": "other"}, "timing"),
-        ({"serial_interval": SERIAL_INTERVAL["serial_interval"]}, "serial_interval"),
+        ({"serial_interval": Delay(first_lag=1, pmf_vec=[1])}, "serial_interval"),
         ({"incubation_period": None}, "incubation_period"),
         ({"incubation_period": Delay(first_lag=0, pmf_vec=[1])}, "incubation_period"),
         (
@@ -219,9 +248,14 @@ def test_invalid_simulation_inputs(overrides, message):
         ({"onset_counts_vec": [1, -1]}, "onset_counts_vec"),
         ({"onset_counts_vec": [1, 0.5]}, "onset_counts_vec"),
         ({"onset_counts_vec": [1, np.nan]}, "onset_counts_vec"),
+        ({"onset_counts_vec": np.ma.array([1, 0], mask=[False, True])}, "missing days"),
         ({"onset_counts_vec": [[1, 1]]}, "onset_counts_vec"),
         ({"reproduction_number_vec": [2]}, "reproduction_number_vec"),
         ({"future_reproduction_number_vec": []}, "future_reproduction_number_vec"),
+        (
+            {"future_reproduction_number_vec": np.ma.array([0], mask=[True])},
+            "missing days",
+        ),
         (
             {"future_reproduction_number_vec": [np.nan]},
             "future_reproduction_number_vec",
