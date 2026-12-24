@@ -4,7 +4,12 @@ import renewcast
 
 
 def test_public_api():
-    assert set(renewcast.__all__) == {"Delay", "__version__"}
+    assert set(renewcast.__all__) == {
+        "Delay",
+        "__version__",
+        "simulate_outbreak",
+        "simulate_continuation",
+    }
 
 
 def test_version_matches_installed_metadata():
