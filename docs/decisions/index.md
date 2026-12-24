@@ -8,5 +8,6 @@ One short note for each lasting decision: what was decided, why, and what would 
 0001-pymc-and-nutpie
 0002-risk-conventions
 0003-model-design
+0004-daily-refits
 declined
 ```
