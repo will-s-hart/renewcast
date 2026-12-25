@@ -52,7 +52,12 @@ class Delay:
         if np.issubdtype(input_vec.dtype, np.floating):
             tolerance = max(tolerance, float(np.finfo(input_vec.dtype).eps) / 2)
         if abs(total_mass - 1.0) > tolerance:
-            raise ValueError("Provide daily probabilities in pmf_vec that sum to one.")
+            raise ValueError(
+                "Provide daily probabilities in pmf_vec that sum to one "
+                f"(got {total_mass}, absolute tolerance {tolerance}). "
+                "For weights with a positive finite total, convert to float64 "
+                "and divide by the sum before passing pmf_vec."
+            )
 
         normalized_vec = probabilities_vec / total_mass
         object.__setattr__(self, "first_lag", first_lag)
