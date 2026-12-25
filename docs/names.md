@@ -109,6 +109,7 @@ The documentation may use the short names SSE, SSI and SSD, and SO for symptom-o
 |---|---|
 | Day index, starting at 0 on the first day of data | `day` |
 | Last day of data, $T$ | `last_data_day` |
+| Last future day required by a calculation | `last_required_day` |
 | Number of days of data | `n_days` |
 | Delay in days | `lag` |
 | Smallest delay that a distribution allows | `first_lag` |
