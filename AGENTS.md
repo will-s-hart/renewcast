@@ -2,7 +2,7 @@
 
 renewcast is a Python package for renewal-equation modeling of infectious disease outbreaks: R_t estimation, simulation, and the risk of further cases, built around symptom-onset models.
 
-**Status: skeleton only.** There is no model code yet. Keep this file short and in step with what exists.
+Daily delays and Poisson simulation are available. Keep this file short and in step with what exists.
 
 ## Start here
 

@@ -29,6 +29,7 @@ Allowed abbreviations: `rng` (random generator), `pmf`, `cdf`, `n_` (number of),
 | Concept | Symbol | Name | Used before |
 |---|---|---|---|
 | Infections, by day of infection | $I_t$ | `infection_counts` | |
+| Given symptom onsets on day 0 | $C_0$ | `initial_onset_count` | |
 | Symptom onsets, reported or not, by day of onset | $C_t$ | `onset_counts` | `total_incidence` |
 | Onsets that have been reported, by day of onset | $D_t$ | `reported_onset_counts` | `reported_incidence` |
 | Onsets that have not been reported | $U_t$ | `unreported_onset_counts` | `unreported_incidence` |
@@ -109,12 +110,14 @@ The documentation may use the short names SSE, SSI and SSD, and SO for symptom-o
 |---|---|
 | Day index, starting at 0 on the first day of data | `day` |
 | Last day of data, $T$ | `last_data_day` |
+| Last future day required by a calculation | `last_required_day` |
 | Number of days of data | `n_days` |
 | Delay in days | `lag` |
 | Smallest delay that a distribution allows | `first_lag` |
 | Largest lag retained when truncating a delay | `last_lag` |
 | Region or other series within an analysis | `group` |
 | Number of groups, including when there is only one | `n_groups` |
+| Number of simulation runs | `n_draws` |
 
 ## Function verbs
 
