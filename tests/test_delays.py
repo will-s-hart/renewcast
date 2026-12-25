@@ -1,3 +1,5 @@
+from math import fsum
+
 import numpy as np
 import pytest
 
@@ -68,10 +70,43 @@ def test_delay_keeps_its_own_read_only_probabilities():
         delay.pmf_vec.setflags(write=True)
 
 
-def test_accepts_rounding_at_input_precision():
-    delay = Delay(first_lag=0, pmf_vec=np.array([0.4, 0.6], dtype=np.float32))
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize(
+    ("dtype", "tolerance", "deviation"),
+    [
+        (np.float64, 1e-12, 0.9e-12),
+        (np.float32, 2.0**-24, 2.0**-25),
+        (np.float32, 2.0**-24, 2.0**-24),
+    ],
+)
+def test_normalizes_totals_within_tolerance(dtype, tolerance, deviation, sign):
+    # Half the float32 epsilon is 2**-24. Adjust 0.25 so that the
+    # float32 test inputs can land on either side of one at that distance.
+    pmf_vec = np.array([0.25 + sign * deviation, 0.75], dtype=dtype)
+    input_total = fsum(pmf_vec)
+    assert 0.0 < sign * (input_total - 1.0) <= tolerance
+    if dtype is np.float32:
+        assert sign * (input_total - 1.0) == deviation
 
-    assert delay.pmf_vec.sum() == pytest.approx(1.0, rel=0.0, abs=1e-12)
+    delay = Delay(first_lag=0, pmf_vec=pmf_vec)
+
+    # Allow one float64 epsilon for rounding during normalization.
+    assert fsum(delay.pmf_vec) == pytest.approx(
+        1.0, rel=0.0, abs=np.finfo(np.float64).eps
+    )
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize(
+    ("dtype", "tolerance", "deviation"),
+    [(np.float64, 1e-12, 1.1e-12), (np.float32, 2.0**-24, 3 * 2.0**-25)],
+)
+def test_rejects_totals_outside_tolerance(dtype, tolerance, deviation, sign):
+    pmf_vec = np.array([0.25 + sign * deviation, 0.75], dtype=dtype)
+    assert sign * (fsum(pmf_vec) - 1.0) > tolerance
+
+    with pytest.raises(ValueError, match="sum to one"):
+        Delay(first_lag=0, pmf_vec=pmf_vec)
 
 
 def test_truncate_keeps_inclusive_lag_and_reports_removed_mass():
@@ -108,7 +143,7 @@ def test_truncate_can_remove_only_zeros():
     np.testing.assert_array_equal(truncated.pmf_vec, [1.0])
 
 
-@pytest.mark.parametrize("last_lag", [1, 2])
+@pytest.mark.parametrize("last_lag", [0, 1, 2])
 def test_truncate_rejects_removal_of_all_positive_mass(last_lag):
     delay = Delay(first_lag=2, pmf_vec=[0.0, 0.25, 0.75])
 
