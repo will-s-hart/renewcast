@@ -109,6 +109,26 @@ def test_rejects_totals_outside_tolerance(dtype, tolerance, deviation, sign):
         Delay(first_lag=0, pmf_vec=pmf_vec)
 
 
+def test_float32_sum_error_gives_total_tolerance_and_normalization_advice():
+    pmf_vec = np.array([0.25, 0.75 + 2.0**-23], dtype=np.float32)
+    input_total = fsum(pmf_vec)
+    assert input_total == 1.0 + 2.0**-23
+
+    with pytest.raises(ValueError, match="sum to one") as error:
+        Delay(first_lag=0, pmf_vec=pmf_vec)
+
+    message = str(error.value)
+    assert f"got {input_total}," in message
+    assert f"absolute tolerance {2.0**-24}" in message
+    assert "convert to float64 and divide by the sum" in message
+
+    weights_vec = pmf_vec.astype(np.float64)
+    delay = Delay(first_lag=0, pmf_vec=weights_vec / weights_vec.sum())
+    assert fsum(delay.pmf_vec) == pytest.approx(
+        1.0, rel=0.0, abs=np.finfo(np.float64).eps
+    )
+
+
 def test_truncate_keeps_inclusive_lag_and_reports_removed_mass():
     delay = Delay(first_lag=2, pmf_vec=[0.30, 0.45, 0.25])
 
