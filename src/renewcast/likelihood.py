@@ -28,7 +28,8 @@ def compute_poisson_log_likelihood(
     """Evaluate the Poisson onset log likelihood conditional on day-0 onsets.
 
     Assume one group, complete reporting, and no earlier infections or later
-    imports. All vectors index consecutive days starting at day 0.
+    imports. All vectors index consecutive days starting at day 0 and
+    must have a value for every day. Masked days raise ValueError.
 
     Parameters
     ----------
@@ -57,6 +58,8 @@ def compute_poisson_log_likelihood(
         onset count at zero expected onsets gives negative infinity.
     """
     onset_counts_vec = _validate_onset_counts(onset_counts_vec=onset_counts_vec)
+    if np.ma.is_masked(reproduction_number_vec):
+        raise ValueError("Supply reproduction_number_vec without missing days.")
     reproduction_number_vec = np.asarray(reproduction_number_vec)
     if (
         reproduction_number_vec.shape != onset_counts_vec.shape
@@ -115,6 +118,7 @@ def build_poisson_log_likelihood(
 
     The expression conditions on day-0 onsets for one group. It assumes
     complete reporting, no earlier infections, and no later imports.
+    Masked onset counts raise ValueError.
 
     Parameters
     ----------
@@ -182,6 +186,8 @@ def build_poisson_log_likelihood(
 
 
 def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64]:
+    if np.ma.is_masked(onset_counts_vec):
+        raise ValueError("Supply onset_counts_vec without missing days.")
     onset_counts_vec = np.asarray(onset_counts_vec)
     if (
         onset_counts_vec.ndim != 1

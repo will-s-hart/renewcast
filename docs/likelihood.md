@@ -5,6 +5,9 @@ delays, and a daily reproduction number path for one group. The counts
 are assumed fully observed, with no earlier local infections, people
 already incubating at the start, or later imports. Supply a count and an
 R value for each day starting at day 0, including trailing zero counts.
+Both functions reject masked onset counts. The numeric function also
+rejects masked R values. Supply the missing observed counts and daily R
+values before evaluating the likelihood.
 
 `renewcast.likelihood.compute_poisson_log_likelihood` evaluates the
 [Poisson specification](specs/poisson.md#integrate-out-infection-counts)

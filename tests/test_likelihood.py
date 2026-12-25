@@ -246,6 +246,43 @@ def test_rejects_invalid_numeric_reproduction_number(reproduction_number_vec):
         )
 
 
+@pytest.mark.parametrize("hidden_count", [0, 5])
+def test_numeric_likelihood_rejects_masked_onset_counts(hidden_count: int) -> None:
+    onset_counts_vec = np.ma.array([1, hidden_count, 1], mask=[False, True, False])
+    with pytest.raises(ValueError, match="onset_counts_vec without missing days"):
+        compute_poisson_log_likelihood(
+            onset_counts_vec=onset_counts_vec,
+            reproduction_number_vec=[1, 1, 1],
+            timing="serial_interval",
+            serial_interval=Delay(first_lag=1, pmf_vec=[1]),
+        )
+
+
+@pytest.mark.parametrize("hidden_count", [0, 5])
+def test_symbolic_likelihood_rejects_masked_onset_counts(hidden_count: int) -> None:
+    onset_counts_vec = np.ma.array([1, hidden_count, 1], mask=[False, True, False])
+    with pytest.raises(ValueError, match="onset_counts_vec without missing days"):
+        build_poisson_log_likelihood(
+            onset_counts_vec=onset_counts_vec,
+            reproduction_number_vec=pt.dvector(),
+            timing="serial_interval",
+            serial_interval=Delay(first_lag=1, pmf_vec=[1]),
+        )
+
+
+def test_numeric_likelihood_rejects_masked_reproduction_number() -> None:
+    reproduction_number_vec = np.ma.array([1, 5], mask=[False, True])
+    with pytest.raises(
+        ValueError, match="reproduction_number_vec without missing days"
+    ):
+        compute_poisson_log_likelihood(
+            onset_counts_vec=[1, 0],
+            reproduction_number_vec=reproduction_number_vec,
+            timing="serial_interval",
+            serial_interval=Delay(first_lag=1, pmf_vec=[1]),
+        )
+
+
 def test_rejects_symbolic_matrix():
     with pytest.raises(ValueError, match="reproduction_number_vec"):
         build_poisson_log_likelihood(
