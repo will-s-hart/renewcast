@@ -53,6 +53,20 @@ def test_reproducible_counts_with_group_axis():
     assert np.any(infection_counts_by_group_samples[:, 0, 0] > 0)
 
 
+def test_unsigned_draw_count_matches_python_integer():
+    def run(*, n_draws):
+        return simulate_outbreak(
+            timing="serial_interval",
+            serial_interval=Delay(first_lag=1, pmf_vec=[1]),
+            initial_onset_count=1,
+            reproduction_number_vec=[1, 1],
+            n_draws=n_draws,
+            rng=np.random.default_rng(5),
+        )
+
+    np.testing.assert_array_equal(run(n_draws=np.uint64(2)), run(n_draws=2))
+
+
 def test_simulation_without_loading_pymc():
     subprocess.run(
         [
@@ -174,6 +188,21 @@ def test_pending_onsets_can_transmit_on_their_onset_day():
         onset_counts_by_group_samples[:, 0, 1],
     )
     np.testing.assert_array_equal(infection_counts_by_group_samples[:, 0, 1], 0)
+
+
+def test_pending_onset_total_exceeds_int64():
+    # Each contribution to day 2 has mean 5e18. Only their sum exceeds int64.
+    with pytest.raises(OverflowError, match="Pending onsets on day 2 exceed int64"):
+        simulate_continuation(
+            timing="symptom_onset",
+            incubation_period=Delay(first_lag=1, pmf_vec=[0.5, 0.5]),
+            onset_to_transmission=Delay(first_lag=0, pmf_vec=[1]),
+            onset_counts_vec=[1, 1],
+            reproduction_number_vec=[1e19, 1e19],
+            future_reproduction_number_vec=[0],
+            n_draws=2,
+            rng=np.random.default_rng(1),
+        )
 
 
 def test_leading_zeros_preserve_pending_onset_day():

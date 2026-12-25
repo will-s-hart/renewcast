@@ -126,6 +126,11 @@ def simulate_continuation(
         Integer counts of new local infections and of all future onsets,
         respectively. Both have shape (draw, group, day) with one group
         and start on day T+1.
+
+    Raises
+    ------
+    OverflowError
+        If pending onsets for a simulated day exceed the int64 range.
     """
     if np.ma.is_masked(onset_counts_vec):
         raise ValueError("Supply onset_counts_vec without missing days.")
@@ -218,7 +223,8 @@ def _simulate_days(
         )
 
     infection_counts_mat = np.zeros_like(onset_counts_mat)
-    draw_vec = np.arange(n_draws)
+    # A uint64 stop can make arange infer floating-point indices.
+    draw_vec = np.arange(n_draws, dtype=np.intp)
     for day, reproduction_number in enumerate(reproduction_number_vec):
         if reproduction_number == 0:
             continue
@@ -348,4 +354,10 @@ def _schedule_pending(
     for onset_day, expected_count in pending:
         pending_samples = rng.poisson(expected_count, size=n_draws)
         if onset_day - start_day < n_days:
-            onset_counts_mat[:, onset_day - start_day] += pending_samples
+            onset_counts_samples = onset_counts_mat[:, onset_day - start_day]
+            if np.any(pending_samples > np.iinfo(np.int64).max - onset_counts_samples):
+                raise OverflowError(
+                    f"Pending onsets on day {onset_day} exceed int64. "
+                    "Check the observed counts and past R values."
+                )
+            onset_counts_samples += pending_samples
