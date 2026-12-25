@@ -1,9 +1,15 @@
 """Daily delay probabilities and their lag offsets."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, overload
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+
+if TYPE_CHECKING:
+    from pytensor.tensor import TensorVariable
 
 
 @dataclass(frozen=True, init=False, eq=False)
@@ -88,7 +94,7 @@ class Delay:
             return float(pmf_vec[index])
         return 0.0
 
-    def truncate(self, *, last_lag: int | np.integer) -> tuple["Delay", float]:
+    def truncate(self, *, last_lag: int | np.integer) -> tuple[Delay, float]:
         """Keep lags up to and including the given last lag.
 
         Parameters
@@ -124,6 +130,57 @@ class Delay:
             first_lag=self.first_lag, pmf_vec=retained_pmf_vec / retained_mass
         )
         return truncated, removed_mass
+
+
+@overload
+def _apply_delay(
+    *,
+    values_vec: NDArray[np.float64],
+    delay: Delay,
+    n_input_days: int,
+    n_output_days: int,
+) -> NDArray[np.float64]: ...
+
+
+@overload
+def _apply_delay(
+    *, values_vec: TensorVariable, delay: Delay, n_input_days: int, n_output_days: int
+) -> TensorVariable: ...
+
+
+def _apply_delay(
+    *,
+    values_vec: NDArray[np.float64] | TensorVariable,
+    delay: Delay,
+    n_input_days: int,
+    n_output_days: int,
+) -> NDArray[np.float64] | TensorVariable:
+    # Both series start at day 0. Restrict to lags connecting the input
+    # and output windows. Keep their original weights.
+    pmf_vec = delay.pmf_vec
+    first_lag = min(n_output_days, max(delay.first_lag, 1 - n_input_days))
+    last_lag = max(
+        first_lag - 1, min(n_output_days - 1, delay.first_lag + pmf_vec.size - 1)
+    )
+    lag_vec = np.arange(first_lag, last_lag + 1)
+    weights_vec = pmf_vec[first_lag - delay.first_lag : last_lag + 1 - delay.first_lag]
+
+    # Rows are output days and columns are lags. Use an appended zero
+    # for any source day outside the input window.
+    source_days_mat = np.arange(n_output_days)[:, None] - lag_vec
+    source_days_mat = np.where(
+        (source_days_mat >= 0) & (source_days_mat < n_input_days),
+        source_days_mat,
+        n_input_days,
+    )
+    if isinstance(values_vec, np.ndarray):
+        padded_vec = np.concatenate((values_vec, [0.0]))
+        return padded_vec[source_days_mat] @ weights_vec
+
+    import pytensor.tensor as pt
+
+    padded_vec = pt.concatenate((values_vec, [0.0]))
+    return padded_vec[source_days_mat] @ weights_vec
 
 
 def _require_integer_lag(*, lag: int | np.integer, name: str) -> int:
