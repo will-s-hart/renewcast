@@ -19,3 +19,39 @@ To isolate direct offspring, allow transmission on just one day per path
 and add the independent counts for the seed's two transmission days.
 The full outbreak check lets descendants transmit as well. Run
 `pixi run test-slow` for the fixed-seed checks in `tests/test_simulation.py`.
+
+### Variance and independence
+
+The direct-offspring variance check uses seed 42 and 100,000 runs with
+one group. It starts with three day-0 onsets and daily R of `[2, 0, 0]`.
+Transmission has masses `[0.5, 0.5]` at lags 0 and 1, and incubation has
+masses `[0.25, 0.75]` at lags 1 and 2.
+
+The [three independent parent draws](specs/poisson.md#generate-infections-and-onsets)
+each have mean 1, so day-0 infections have mean and variance 3. The
+[independent Poisson counts by lag](specs/poisson.md#integrate-out-infection-counts)
+give zero correlation between day-1 and day-2 onsets. In every run, there
+were zero infections after day 0 and the two onset counts summed to the
+day-0 infection count.
+
+| Statistic | Expected | Simulated | Four standard errors |
+|---|---:|---:|---:|
+| Mean of day-0 infections | 3 | 3.00034 | 0.02191 |
+| Variance of day-0 infections | 3 | 3.00671 | 0.05967 |
+| Correlation of day-1 and day-2 onsets | 0 | 0.00344 | 0.01267 |
+
+The mean uses the Poisson standard error `sqrt(3 / 100000)`. For the
+sample variance and Pearson correlation, the test computes each statistic
+in 100 disjoint batches of 1,000 runs. Each standard error is the sample
+standard deviation of its batch estimates divided by `sqrt(100)`.
+The test compares the full-sample estimates with their expected values
+using four standard errors.
+
+Each temporary simulator change passed the mean and exact count checks.
+The table shows the first failing assertion for each separate change.
+
+| Temporary change | Infection variance | Onset correlation | First failing assertion |
+|---|---:|---:|---|
+| Share one Poisson draw among parents on the same onset day | 9.06533 | 0.44648 | Infection variance |
+| Use geometric offspring counts with the same mean | 5.98600 | 0.29333 | Infection variance |
+| Share one incubation lag among infections on the same day | 3.00671 | -0.54407 | Onset correlation |

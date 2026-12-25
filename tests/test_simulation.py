@@ -363,6 +363,50 @@ def test_direct_offspring():
 
 
 @pytest.mark.slow
+def test_direct_offspring_variance_and_onset_independence():
+    infection_counts_by_group_samples, onset_counts_by_group_samples = (
+        simulate_outbreak(
+            initial_onset_count=3,
+            reproduction_number_vec=[2, 0, 0],
+            n_draws=N_DRAWS,
+            rng=np.random.default_rng(42),
+            **SYMPTOM_ONSET,
+        )
+    )
+    infection_counts_samples = infection_counts_by_group_samples[:, 0, 0]
+    onset_counts_samples = onset_counts_by_group_samples[:, 0, 1:]
+    np.testing.assert_array_equal(infection_counts_by_group_samples[:, 0, 1:], 0)
+    np.testing.assert_array_equal(
+        onset_counts_samples.sum(axis=1), infection_counts_samples
+    )
+
+    # The Poisson specification gives three independent parent draws of mean 1.
+    assert_poisson_means(
+        counts_by_group_samples=infection_counts_by_group_samples[:, :, :1],
+        expected_vec=[3],
+    )
+
+    # Each batch estimates the same statistic on a disjoint set of outbreaks.
+    n_batches = 100
+    infection_batches_mat = infection_counts_samples.reshape(n_batches, -1)
+    batch_variances_vec = infection_batches_mat.var(axis=1, ddof=1)
+    batch_correlations_vec = np.array(
+        [
+            np.corrcoef(onset_batch_mat, rowvar=False)[0, 1]
+            for onset_batch_mat in onset_counts_samples.reshape(n_batches, -1, 2)
+        ]
+    )
+    variance_error = batch_variances_vec.std(ddof=1) / np.sqrt(n_batches)
+    correlation_error = batch_correlations_vec.std(ddof=1) / np.sqrt(n_batches)
+
+    infection_variance = infection_counts_samples.var(ddof=1)
+    onset_correlation = np.corrcoef(onset_counts_samples, rowvar=False)[0, 1]
+    assert infection_variance == pytest.approx(3, abs=4 * variance_error, rel=0)
+    # Poisson counts assigned independently to the two lags have zero correlation.
+    assert onset_correlation == pytest.approx(0, abs=4 * correlation_error, rel=0)
+
+
+@pytest.mark.slow
 def test_full_outbreak_means():
     infection_counts_by_group_samples, onset_counts_by_group_samples = (
         simulate_outbreak(
