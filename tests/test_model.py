@@ -10,7 +10,9 @@ from renewcast import ConstantReproductionNumber, Delay, LognormalPrior, Model
 
 @pytest.fixture
 def reproduction_number_model():
-    return ConstantReproductionNumber(prior=LognormalPrior(median=1.0, percentile_2_5=0.2))
+    return ConstantReproductionNumber(
+        prior=LognormalPrior(median=1.0, percentile_2_5=0.2)
+    )
 
 
 @pytest.fixture
@@ -91,10 +93,12 @@ def test_later_symptom_onset_delays(symptom_onset_model):
         ("incubation_period", [1]),
         ("serial_interval", Delay(first_lag=1, pmf_vec=[1])),
         ("timing", "generation_time"),
+        ("timing", np.array(["serial_interval"])),
         ("transmission_variation", "day"),
+        ("transmission_variation", np.array(["none"])),
         ("reporting_probability", 0.8),
         ("reporting_probability", float("nan")),
-        ("reproduction_number_model", None),
+        ("reporting_probability", "1.0"),
     ],
 )
 def test_invalid_symptom_onset_model(symptom_onset_model, field, value):
@@ -146,8 +150,13 @@ def test_invalid_lognormal_prior(median, percentile_2_5):
 
 
 def test_constant_reproduction_number_requires_lognormal_prior():
-    with pytest.raises(ValueError, match="prior"):
-        ConstantReproductionNumber(prior=None)
+    with pytest.raises(TypeError, match="prior"):
+        ConstantReproductionNumber(prior=None)  # ty: ignore[invalid-argument-type]
+
+
+def test_reproduction_number_model_must_be_constant_or_callable(symptom_onset_model):
+    with pytest.raises(TypeError, match="reproduction_number_model"):
+        replace(symptom_onset_model, reproduction_number_model=None)
 
 
 def test_replace_with_custom_reproduction_number_model(
@@ -163,7 +172,9 @@ def test_replace_with_custom_reproduction_number_model(
     assert custom_model.reproduction_number_model is build_reproduction_number
     assert symptom_onset_model.reproduction_number_model is reproduction_number_model
     assert custom_model.incubation_period is symptom_onset_model.incubation_period
-    assert custom_model.onset_to_transmission is symptom_onset_model.onset_to_transmission
+    assert (
+        custom_model.onset_to_transmission is symptom_onset_model.onset_to_transmission
+    )
 
 
 def test_construct_models_without_inference_imports():
