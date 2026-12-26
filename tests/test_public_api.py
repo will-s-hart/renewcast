@@ -7,6 +7,8 @@ def test_public_api():
     assert set(renewcast.__all__) == {
         "Delay",
         "__version__",
+        "compute_additional_case_risk",
+        "compute_additional_transmission_risk",
         "simulate_outbreak",
         "simulate_continuation",
     }
