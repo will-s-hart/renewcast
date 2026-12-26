@@ -17,6 +17,10 @@ The [Poisson model](specs/poisson.md#risks-strictly-after-day-t) takes the
 initial onsets as given, with no earlier infections or later imports.
 It averages over unobserved infection days and transmission links. An
 impossible onset history has no conditional risk and raises `ValueError`.
+If extreme counts or fitted R cause the expected onset count on any
+observed or future day to overflow, both functions raise `OverflowError`
+before checking whether the history is possible. A single affected draw
+stops the calculation for the whole batch.
 
 ## Choose future R
 

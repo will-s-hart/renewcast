@@ -156,15 +156,23 @@ def _compute_risk(
         expected_remaining_infections = (
             future_vec[:last_transmission_lag] @ infectiousness_vec[n_days:]
         )
-        expected_infections_vec = (
-            reproduction_number_by_group_samples[draw, 0] * infectiousness_vec[:n_days]
-        )
-        expected_onsets_vec = _apply_delay(
-            values_vec=expected_infections_vec,
-            delay=incubation_period,
-            n_input_days=n_days,
-            n_output_days=n_days + last_incubation_lag,
-        )
+        # Overflow can hide an impossible observed onset (infinity times
+        # a zero weight) or give a misleading risk for a pending onset.
+        with np.errstate(over="ignore", invalid="ignore"):
+            expected_infections_vec = (
+                reproduction_number_by_group_samples[draw, 0]
+                * infectiousness_vec[:n_days]
+            )
+            expected_onsets_vec = _apply_delay(
+                values_vec=expected_infections_vec,
+                delay=incubation_period,
+                n_input_days=n_days,
+                n_output_days=n_days + last_incubation_lag,
+            )
+        if not np.isfinite(expected_onsets_vec).all():
+            raise OverflowError(
+                "Expected onsets overflowed. Check onset_counts_vec and fitted R."
+            )
         impossible_vec = np.flatnonzero(
             (onset_counts_vec[1:] > 0) & (expected_onsets_vec[1:n_days] == 0)
         )

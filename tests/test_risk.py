@@ -187,6 +187,36 @@ def test_no_source_in_one_draw(batch):
 
 
 @pytest.mark.parametrize("compute_risk", RISKS)
+@pytest.mark.parametrize(
+    "onset_counts_vec, incubation_pmf_vec, future_reproduction_number",
+    [
+        # An infinite pending mean gives NaN at zero R and false certainty at tiny R.
+        ([2], [1], 0),
+        ([2], [1], 1e-308),
+        ([2], [0, 1], 1),
+        # A zero lag weight can hide the impossible onset on day 1.
+        ([2, 1], [0, 1], 1),
+        # By day 2 the overflow affects only the observed history.
+        ([2, 1, 0], [0, 1], 1),
+    ],
+)
+def test_reject_overflow_in_onset_means(
+    compute_risk, onset_counts_vec, incubation_pmf_vec, future_reproduction_number
+):
+    fit = _fit(
+        onset_counts_vec=onset_counts_vec,
+        reproduction_number_vec=[1e308] + [1] * (len(onset_counts_vec) - 1),
+        model={
+            "timing": "symptom_onset",
+            "onset_to_transmission": Delay(first_lag=0, pmf_vec=[1]),
+            "incubation_period": Delay(first_lag=1, pmf_vec=incubation_pmf_vec),
+        },
+    )
+    with pytest.raises(OverflowError, match="fitted R"):
+        compute_risk(fit=fit, future_reproduction_number=future_reproduction_number)
+
+
+@pytest.mark.parametrize("compute_risk", RISKS)
 def test_explicit_future_required_even_for_constant_fit(compute_risk):
     fit = _fit(onset_counts_vec=[1], reproduction_number_vec=[1])
     with pytest.raises(
