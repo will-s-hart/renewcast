@@ -1,5 +1,94 @@
 # 4. Refit a growing series with nutpie
 
+## Using the package likelihood
+
+The package's `build_poisson_log_likelihood` takes concrete onset counts,
+computes infectiousness at graph construction, and fixes the length of the daily
+R path. Passing `pm.Data` as the counts raises `ValueError`. Building with
+concrete counts produces a potential with no shared count variable, so
+`with_data(onset_counts_vec=...)` raises `KeyError`.
+
+<details>
+<summary>Minimal example</summary>
+
+```python
+import numpy as np
+import nutpie
+import pymc as pm
+import pytensor.tensor as pt
+
+from renewcast import Delay
+from renewcast.likelihood import build_poisson_log_likelihood
+
+prefix_vec = np.array([1, 0, 0])
+with pm.Model() as model:
+    observations_vec = pm.Data("onset_counts_vec", prefix_vec)
+    reproduction_number = pm.LogNormal("reproduction_number", mu=0, sigma=1)
+    arguments = dict(
+        timing="serial_interval",
+        reproduction_number_vec=pt.full((len(prefix_vec),), reproduction_number),
+        serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
+    )
+    try:
+        build_poisson_log_likelihood(onset_counts_vec=observations_vec, **arguments)
+    except ValueError as error:
+        print(type(error).__name__, error)
+    pm.Potential(
+        "onsets", build_poisson_log_likelihood(onset_counts_vec=prefix_vec, **arguments)
+    )
+
+compiled = nutpie.compile_pymc_model(model, backend="numba", freeze_model=False)
+compiled.with_data(onset_counts_vec=[1, 0, 0, 0])  # KeyError
+```
+
+</details>
+
+The follow-up uses the same synthetic series and 60 prefixes as the
+[original experiment](#what-was-timed). It fits a constant R and a two-period R
+whose second period starts on day 7, inside every prefix. Both periods have
+independent lognormal priors with median 1 and 2.5th percentile 0.2.
+
+- **Fresh** builds and compiles the package likelihood separately for each
+  prefix.
+- **Growing** uses an experimental graph that computes lagged infectiousness
+  from shared onset counts. The daily R path also takes its length from the
+  shared counts. Each update passes a longer array to `with_data`.
+- **Padded** uses the same experimental graph with 71 slots, including day 0,
+  and a shared mask for days beyond the end of the prefix. Zeros on observed
+  days retain their Poisson terms.
+
+Each fit uses four chains, 1,000 warmup iterations and 4,000 retained draws
+per chain, with independent seed ranges for each method and R model. The seed
+is the last observed day plus 1,000 for fresh, 2,000 for growing, or 3,000
+for padded. Add 10,000 for the two-period fits. Each of the six runs starts in
+a fresh process with empty PyTensor and Numba caches. Timing includes data
+preparation, compilation, updates, warmup and sampling. The likelihood and
+posterior checks are outside the timer.
+
+### Reproduce the follow-up
+
+Use the repository's default Pixi environment. The run records package
+versions, timing, compilation and function reuse counts, log likelihood
+errors, and diagnostics for every fitted prefix and parameter. The comparison
+reports each worst gap and all gaps above four combined Monte Carlo standard
+errors.
+
+```sh
+results_dir=$(mktemp -d)
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
+for n_periods in 1 2; do
+    for mode in fresh growing padded; do
+        stem="$results_dir/$n_periods-$mode"
+        export PYTENSOR_FLAGS="base_compiledir=$stem-pytensor"
+        export NUMBA_CACHE_DIR="$stem-numba"
+        pixi run python scripts/daily_refits.py run "$mode" "$n_periods" "$stem.json" || exit 1
+    done
+done
+pixi run python scripts/daily_refits.py compare "$results_dir"
+```
+
+## Original experiment
+
 **Reuse one compiled model for daily constant R fits when the maximum
 length is known.** In this experiment, padding and masking took 14.46
 seconds for 60 fits, a 6.7-fold speedup. The differences in posterior
