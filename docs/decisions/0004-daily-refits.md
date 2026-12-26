@@ -1,5 +1,12 @@
 # 4. Refit a growing series with nutpie
 
+**Use one compiled graph with growing shared counts for serial-interval daily
+refits when the number of R parameters is fixed.** Padding is optional with
+the experimental graph below. The current package likelihood requires a
+fresh graph for each prefix. Recheck compilation reuse for symptom-onset
+timing, models that add parameters as the series grows, and other library
+versions.
+
 ## Using the package likelihood
 
 The package's `build_poisson_log_likelihood` takes concrete onset counts,
@@ -65,10 +72,63 @@ a fresh process with empty PyTensor and Numba caches. Timing includes data
 preparation, compilation, updates, warmup and sampling. The likelihood and
 posterior checks are outside the timer.
 
+### Compilation and time
+
+| R model | Fit method | Compile calls | Reused fits | First fit (s) | All 60 fits (s) |
+|---|---|---:|---:|---:|---:|
+| Constant | Fresh | 60 | 0 | 7.62 | 101.64 |
+| Constant | Growing | 1 | 59 | 5.05 | 14.12 |
+| Constant | Padded | 1 | 59 | 5.89 | 16.50 |
+| Two periods | Fresh | 60 | 0 | 6.61 | 112.57 |
+| Two periods | Growing | 1 | 59 | 5.66 | 16.29 |
+| Two periods | Padded | 1 | 59 | 6.60 | 17.58 |
+
+Each compile call invokes `nutpie.compile_pymc_model`. Both reuse methods
+kept the same compiled log density and expansion functions for all 59
+updates. A Numba recorder counted zero `numba:compile` starts during those
+updates and sampling runs. Sampling after the explicit fresh compilations
+also recorded zero starts on the last 59 fits. Each row is one run, so the
+timings do not establish a speed difference between growing and padded fits.
+Growing arrays avoid setting a maximum length and managing a mask.
+
+### Did each fit use the new observations?
+
+The experiment evaluates nutpie's compiled log density with that fit's data
+pointers at fixed R of 0.8 (0.8 and 1.25 for two periods). After subtracting
+the prior on log R, it compares the likelihood to a separate scalar sum over
+the observed days. The absolute tolerance is `1e-10` for differences in
+floating-point operation order. The three methods also check at R = 0.8
+that extending `[1, 0, 0]` to `[1, 0, 0, 0]` changes the log likelihood from
+−0.32 to −0.80. The newly observed zero has mean 0.48 and contributes −0.48.
+
+For each prefix and R parameter, the experiment also compares the posterior
+mean and standard deviation to the fresh fit. It divides the absolute
+difference by the square root of the sum of squared Monte Carlo standard
+errors, estimated from the chains by ArviZ Stats.
+
+Across all six runs, the largest absolute fixed-R likelihood error was
+`8.53e-14`. None of the 720 posterior comparisons exceeded four combined
+errors. The table gives the largest gap for each summary with the day it
+occurred in parentheses.
+
+| R parameter | Fit method | Mean gap (day) | Standard deviation gap (day) |
+|---|---|---:|---:|
+| Constant | Growing | 2.37 (45) | 2.29 (41) |
+| Constant | Padded | 2.51 (19) | 3.61 (41) |
+| First period | Growing | 1.98 (62) | 2.68 (42) |
+| First period | Padded | 2.15 (55) | 3.05 (60) |
+| Second period | Growing | 2.40 (21) | 1.91 (36) |
+| Second period | Padded | 3.93 (56) | 2.39 (64) |
+
+Across all 360 fits the largest rank-normalized split R-hat was 1.00165,
+the smallest bulk effective sample size was 6,198.5, and there were no
+divergences after warmup.
+
 ### Reproduce the follow-up
 
-Use the repository's default Pixi environment. The run records package
-versions, timing, compilation and function reuse counts, log likelihood
+The default Pixi environment used Python 3.14.11, PyMC 6.5.1, nutpie 0.16.11,
+PyTensor 3.4.1, Numba 0.68.1, NumPy 2.5.5, ArviZ Stats 1.4.0 and SciPy 1.18.1.
+The run records package versions, timing, compilation and function reuse counts, log likelihood
 errors, and diagnostics for every fitted prefix and parameter. The comparison
 reports each worst gap and all gaps above four combined Monte Carlo standard
 errors.
