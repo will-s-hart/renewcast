@@ -29,7 +29,9 @@ model = Model(
 
 The prior's median and 2.5th percentile are in secondary infections per
 primary case under constant conditions. Both must be finite, with
-`0 < percentile_2_5 < median`.
+`0 < percentile_2_5 < median`. For either timing, set
+`reproduction_number_model` to an instance created with
+`ConstantReproductionNumber(prior=...)`.
 
 ## Serial-interval timing
 

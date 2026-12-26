@@ -60,6 +60,7 @@ def test_serial_interval_model(reproduction_number_model, first_lag, pmf_vec):
     )
     assert model.transmission_variation == "none"
     assert model.reporting_probability == 1.0
+    assert model.reproduction_number_model is reproduction_number_model
     assert model.serial_interval is serial_interval
     assert model.incubation_period is None
     assert model.onset_to_transmission is None
@@ -157,6 +158,28 @@ def test_constant_reproduction_number_requires_lognormal_prior():
 def test_reproduction_number_model_must_be_constant_or_callable(symptom_onset_model):
     with pytest.raises(TypeError, match="reproduction_number_model"):
         replace(symptom_onset_model, reproduction_number_model=None)
+
+
+def test_construct_model_rejects_bare_constant_reproduction_number():
+    with pytest.raises(
+        TypeError,
+        match=r"reproduction_number_model.*ConstantReproductionNumber\(prior=\.\.\.\)",
+    ):
+        Model(
+            reproduction_number_model=ConstantReproductionNumber,  # ty: ignore[invalid-argument-type]
+            timing="serial_interval",
+            serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
+        )
+
+
+def test_replace_model_rejects_bare_constant_reproduction_number(symptom_onset_model):
+    with pytest.raises(
+        TypeError,
+        match=r"reproduction_number_model.*ConstantReproductionNumber\(prior=\.\.\.\)",
+    ):
+        replace(
+            symptom_onset_model, reproduction_number_model=ConstantReproductionNumber
+        )
 
 
 def test_replace_with_custom_reproduction_number_model(

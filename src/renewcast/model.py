@@ -101,6 +101,11 @@ class Model:
 
     def __post_init__(self) -> None:
         """Validate the model and resolve the delays used in calculations."""
+        if self.reproduction_number_model is ConstantReproductionNumber:
+            raise TypeError(
+                "Set reproduction_number_model to an instance created with "
+                "ConstantReproductionNumber(prior=...)."
+            )
         if not (
             isinstance(self.reproduction_number_model, ConstantReproductionNumber)
             or callable(self.reproduction_number_model)
