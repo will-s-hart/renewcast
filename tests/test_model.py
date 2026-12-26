@@ -177,7 +177,9 @@ def test_replace_model_rejects_bare_constant_reproduction_number(symptom_onset_m
         TypeError,
         match=r"reproduction_number_model.*ConstantReproductionNumber\(prior=\.\.\.\)",
     ):
-        replace(symptom_onset_model, reproduction_number_model=ConstantReproductionNumber)
+        replace(
+            symptom_onset_model, reproduction_number_model=ConstantReproductionNumber
+        )
 
 
 def test_replace_with_custom_reproduction_number_model(
