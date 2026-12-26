@@ -67,6 +67,7 @@ In serial-interval models, transmission and onset are treated as one event, coun
 | Expected direct infections after $T$ from people with onset by $T$ | $M$ | `expected_remaining_infections` | |
 | Expected number still incubating at $T$ with onset on day $v$ | $h_v$ | `expected_incubating_by_onset` | |
 | Expected number infected but not yet showing symptoms | $\bar N^{(\mathrm{inc})}$ | `expected_incubating` | `expected_incubating` |
+| Expected direct infections caused by one person with onset on day $v$ | $-\log q_v$ | `expected_offspring` | |
 | Probability a person with onset on day $v$ infects nobody | $q_v$ | `zero_offspring_probability` | |
 
 ## Risks
