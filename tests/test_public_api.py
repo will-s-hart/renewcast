@@ -10,6 +10,8 @@ def test_public_api():
         "LognormalPrior",
         "Model",
         "__version__",
+        "compute_additional_case_risk",
+        "compute_additional_transmission_risk",
         "simulate_outbreak",
         "simulate_continuation",
     }

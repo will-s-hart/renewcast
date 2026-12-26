@@ -13,6 +13,7 @@ def _stack_reproduction_number(*, posterior_da: xr.DataArray) -> NDArray[np.floa
 
     Days are consecutive integers starting at zero. Draws vary fastest
     within each chain. A single group still has its own axis.
+    The result may share memory with posterior_da. Do not modify it in place.
     """
     n_samples, n_groups, _ = _posterior_layout(posterior_da=posterior_da)
     return np.asarray(posterior_da.values, dtype=np.float64).reshape(
@@ -33,7 +34,8 @@ def _stack_future_reproduction_number(
     and group coordinates to the fitted R in posterior_da before stacking.
     A path starts the day after the data and includes last_required_day
     if that day is in the future. All supplied days are retained. Shared
-    inputs may return read-only broadcast views.
+    inputs may return read-only broadcast views. Other results may share
+    memory with future_reproduction_number. Do not modify them in place.
     """
     n_samples, n_groups, last_data_day = _posterior_layout(posterior_da=posterior_da)
     output_shape = (n_samples, n_groups)
