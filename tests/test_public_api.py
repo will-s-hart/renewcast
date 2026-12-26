@@ -5,7 +5,10 @@ import renewcast
 
 def test_public_api():
     assert set(renewcast.__all__) == {
+        "ConstantReproductionNumber",
         "Delay",
+        "LognormalPrior",
+        "Model",
         "__version__",
         "simulate_outbreak",
         "simulate_continuation",
