@@ -1,14 +1,19 @@
 import math
 import subprocess
 import sys
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import xarray as xr
+from numpy.typing import NDArray
 
 from renewcast import (
+    ConstantReproductionNumber,
     Delay,
+    LognormalPrior,
+    Model,
     compute_additional_case_risk,
     compute_additional_transmission_risk,
     simulate_continuation,
@@ -25,6 +30,75 @@ SERIAL_INTERVAL = {
     "serial_interval": Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
 }
 RISKS = [compute_additional_case_risk, compute_additional_transmission_risk]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SyntheticFit:
+    model: Model
+    onset_counts_vec: NDArray[np.float64]
+    posterior: xr.Dataset
+
+
+@pytest.mark.parametrize(
+    "serial_interval",
+    [
+        None,
+        Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
+        Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]),
+    ],
+    ids=["symptom_onset", "serial_interval", "serial_interval_with_leading_zero"],
+)
+def test_risks_accept_frozen_fit(serial_interval: Delay | None) -> None:
+    reproduction_number_model = ConstantReproductionNumber(
+        prior=LognormalPrior(median=1, percentile_2_5=0.2)
+    )
+    if serial_interval is None:
+        model = Model(
+            reproduction_number_model=reproduction_number_model,
+            timing="symptom_onset",
+            onset_to_transmission=Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
+            incubation_period=Delay(first_lag=1, pmf_vec=[0.25, 0.75]),
+        )
+        onset_counts_vec = np.array([1.0, 1.0])
+        expected_case_risk, expected_transmission_risk = 0.857725928, 0.714507667
+        # The worked table in docs/specs/poisson.md rounds to nine places.
+        tolerance = 5.01e-10
+    else:
+        model = Model(
+            reproduction_number_model=reproduction_number_model,
+            timing="serial_interval",
+            serial_interval=serial_interval,
+        )
+        onset_counts_vec = np.array([1.0, 0.0])
+        # Both lag representations give the same risk up to rounding error.
+        expected_case_risk = expected_transmission_risk = 1 - math.exp(-0.8)
+        tolerance = 1e-15
+
+    result_dims = ("chain", "draw", "group")
+    result_coords = {"chain": [7], "draw": [11], "group": ["West"]}
+    fit = _SyntheticFit(
+        model=model,
+        onset_counts_vec=onset_counts_vec,
+        posterior=xr.Dataset(
+            {"reproduction_number": ((*result_dims, "day"), [[[[2, 0.8]]]])},
+            coords={**result_coords, "day": [0, 1]},
+        ),
+    )
+
+    case_da = compute_additional_case_risk(fit=fit, future_reproduction_number=0.8)
+    transmission_da = compute_additional_transmission_risk(
+        fit=fit, future_reproduction_number=0.8
+    )
+    for result_da, expected_risk in (
+        (case_da, expected_case_risk),
+        (transmission_da, expected_transmission_risk),
+    ):
+        expected_da = xr.DataArray(
+            [[[expected_risk]]],
+            dims=result_dims,
+            coords={**result_coords, "last_data_day": 1},
+        )
+        xr.testing.assert_allclose(result_da, expected_da, rtol=0, atol=tolerance)
 
 
 def _fit(*, onset_counts_vec, reproduction_number_vec, model=SYMPTOM_ONSET):
