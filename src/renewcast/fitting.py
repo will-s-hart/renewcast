@@ -222,6 +222,9 @@ def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
     if (node := value.owner) is not None:
         operation = node.op
         inputs = node.inputs
+        if operation == pt.second:
+            # An all-zero multiplier can become a fill with the input shape.
+            return pt.broadcast_to(_possible_nonzero(value=inputs[1]), value.shape)
         if operation == pt.mul:
             possible = _possible_nonzero(value=inputs[0])
             for factor in inputs[1:]:

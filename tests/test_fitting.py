@@ -282,6 +282,11 @@ def _build_masked(*, n_groups, n_days):
     return pm.LogNormal("later") * np.array([[0.0, 1.0]])
 
 
+def _build_all_masked(*, n_groups, n_days):
+    daily_by_group = pm.LogNormal("daily", shape=(n_groups, n_days))
+    return daily_by_group * np.zeros(n_days)
+
+
 def _build_cutoff(*, n_groups, n_days):
     active_vec = pt.where(pt.arange(n_days) < 2, 1.0, 0.0)
     return pt.broadcast_to(pm.LogNormal("early") * active_vec, (n_groups, n_days))
@@ -299,6 +304,7 @@ def _build_variable_first_day(*, n_groups, n_days):
         (_build_stacked, [1, 1], 1),
         (_build_assigned, [1, 1], 1),
         (_build_masked, [1, 1], 1),
+        (_build_all_masked, [1, 1], 1),
         # Infections through day 1 can produce onsets through day 3.
         (_build_cutoff, [1, 1, 1, 1, 1, 0], 4),
         (_build_variable_first_day, [1, 1, 1, 1], 3),
