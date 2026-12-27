@@ -1,5 +1,9 @@
 # Validation
 
+On 2026-12-27, `pixi run check` and `pixi run test-slow` passed on
+[`16d95b8`](https://github.com/will-s-hart/renewcast/commit/16d95b82b1a9a3c246a287098c27c700108bb30c).
+All 19 slow test cases passed, including the six simulation test cases below.
+
 ## Poisson simulation
 
 The [simulation](simulation.md) tests compare 100,000 runs per path with
@@ -17,8 +21,10 @@ within four Monte Carlo standard errors. Structural zeros matched exactly.
 
 To isolate direct offspring, allow transmission on just one day per path
 and add the independent counts for the seed's two transmission days.
-The full outbreak check lets descendants transmit as well. Run
-`pixi run test-slow` for the fixed-seed checks in `tests/test_simulation.py`.
+The full outbreak check lets descendants transmit as well. The direct
+offspring means use seed 209, the full outbreak means use 762, the serial
+interval means use 128, and the zero-future-R continuation uses 512.
+Run `pixi run test-slow` for the fixed-seed checks in `tests/test_simulation.py`.
 
 ### Variance and independence
 
@@ -55,3 +61,36 @@ The table shows the first failing assertion for each separate change.
 | Share one Poisson draw among parents on the same onset day | 9.06533 | 0.44648 | Infection variance |
 | Use geometric offspring counts with the same mean | 5.98600 | 0.29333 | Infection variance |
 | Share one incubation lag among infections on the same day | 3.00671 | -0.54407 | Onset correlation |
+
+## Poisson risks
+
+The [independent simulation check](specs/poisson.md#independent-simulation)
+in `tests/test_risk.py` passed in its first run recorded here. Each of the
+13 scenarios uses seed 42 and simulates 100,000 outbreaks from day 0
+and 100,000 direct continuations. The day-0 comparison uses only runs
+that match every observed count. Both methods count events after the
+last observed day. Each pair reports onsets first and infections second.
+The last two columns count runs with at least one event of each kind.
+
+| Timing | Observed onsets | Future R | Calculated risks | Matching runs | Events in matching runs | Events in direct continuations |
+|---|---|---|---|---:|---|---|
+| Symptom onset | 1 | 0.8, 0.8, 0.8 | 0.753403036 / 0.613518407 | 100,000 | 75,290 / 61,100 | 75,349 / 61,273 |
+| Symptom onset | 1, 1 | 0.4, 1.2, 0 | 0.826226057 / 0.629851315 | 19,495 | 16,059 / 12,229 | 82,614 / 62,879 |
+| Symptom onset | 1, 1 | 0.4, 1.2, 2 | 0.826226057 / 0.699407446 | 19,495 | 16,059 / 13,607 | 82,563 / 69,936 |
+| Symptom onset | 1, 0 | 0, 0, 0 | 0.550671036 / 0 | 86,067 | 47,294 / 0 | 54,774 / 0 |
+| Symptom onset | 1, 0, 1 | 1.2, 1.2, 1.2 | 0.683363231 / 0.626315411 | 25,968 | 17,649 / 16,149 | 68,222 / 62,648 |
+| Symptom onset | 1, 0, 0 | 0.3, 1, 1.5 | 0.312710721 / 0.164088752 | 65,376 | 20,357 / 10,657 | 31,231 / 16,484 |
+| Symptom onset | 1, 0, 0, 0 | 1, 1, 1 | 0 / 0 | 44,967 | 0 / 0 | 0 / 0 |
+| Symptom onset, later lags | 1, 0, 0 | 0.7, 0.7, 0.7, 0.7, 2 | 0.632120559 / 0.443723635 | 100,000 | 62,978 / 44,283 | 63,091 / 44,290 |
+| Symptom onset, later lags | 1, 0, 0, 1 | 0.5, 0.5, 0.5, 0.5, 0.5 | 0.822715590 / 0.626174919 | 20,523 | 16,912 / 12,869 | 82,144 / 62,636 |
+| Serial interval | 2 | 1.5, 0.2, 0.5 | 0.532333573 / 0.532333573 | 100,000 | 52,963 / 52,963 | 53,283 / 53,283 |
+| Serial interval | 1, 0 | 0.8, 0.8, 0.8 | 0.550671036 / 0.550671036 | 100,000 | 54,899 / 54,899 | 54,957 / 54,957 |
+| Serial interval | 1, 0, 1 | 0.5, 0.2, 1 | 0.624688901 / 0.624688901 | 32,853 | 20,526 / 20,526 | 62,593 / 62,593 |
+| Serial interval | 1, 0, 0 | 1.2, 1.2, 1.2 | 0.513247744 / 0.513247744 | 75,628 | 38,804 / 38,804 | 51,082 / 51,082 |
+
+For each calculated risk $p$, the tolerance on the simulated proportion
+is $4\sqrt{p(1-p)/n}$. Here $n$ is the number of matching runs or the
+100,000 direct continuations, respectively. All 52 comparisons passed.
+The largest difference was 1.86 standard errors, for further onsets
+in direct continuations of `[1, 0]` with zero future R. Every
+zero-risk comparison had exactly zero events.
