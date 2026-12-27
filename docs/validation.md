@@ -71,7 +71,7 @@ observed day agrees, including trailing zeros. The frequency divides
 the matches by all 100,000 runs.
 
 The likelihood uses observed counts and daily R through day $T$. The
-simulator continues through $T+A+B$, where $A$ is the last transmission
+simulator continues through at least $T+A+B$, where $A$ is the last transmission
 lag and $B$ is the last incubation lag (zero for serial intervals). In
 the [worked example](specs/poisson.md#two-observed-onsets), the two
 future paths change only the value of R on day 4, from 0 to 2. Both
