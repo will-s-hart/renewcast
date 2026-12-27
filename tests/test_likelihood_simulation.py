@@ -1,4 +1,5 @@
 import math
+from typing import Literal, NotRequired, TypedDict
 
 import numpy as np
 import pytest
@@ -6,21 +7,29 @@ import pytest
 from renewcast import Delay, simulate_outbreak
 from renewcast.likelihood import compute_poisson_log_likelihood
 
-SYMPTOM_ONSET = {
+
+class TimingInputs(TypedDict):
+    timing: Literal["symptom_onset", "serial_interval"]
+    onset_to_transmission: NotRequired[Delay]
+    incubation_period: NotRequired[Delay]
+    serial_interval: NotRequired[Delay]
+
+
+SYMPTOM_ONSET: TimingInputs = {
     "timing": "symptom_onset",
     "onset_to_transmission": Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
     "incubation_period": Delay(first_lag=1, pmf_vec=[0.25, 0.75]),
 }
-LATE_SYMPTOM_ONSET = {
+LATE_SYMPTOM_ONSET: TimingInputs = {
     "timing": "symptom_onset",
     "onset_to_transmission": Delay(first_lag=1, pmf_vec=[0.3, 0.7]),
     "incubation_period": Delay(first_lag=2, pmf_vec=[0.6, 0.4]),
 }
-SERIAL_INTERVAL = {
+SERIAL_INTERVAL: TimingInputs = {
     "timing": "serial_interval",
     "serial_interval": Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
 }
-SERIAL_INTERVAL_WITH_LEADING_ZERO = {
+SERIAL_INTERVAL_WITH_LEADING_ZERO: TimingInputs = {
     "timing": "serial_interval",
     "serial_interval": Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]),
 }
@@ -63,6 +72,14 @@ SERIAL_INTERVAL_WITH_LEADING_ZERO = {
             [0.8] * 3,
             None,
             id="onset-multiple-initial-onsets",
+        ),
+        pytest.param(
+            SYMPTOM_ONSET,
+            [2, 1, 2],
+            [2, 1.5, 0.8],
+            [0.8] * 3,
+            None,
+            id="onset-multiple-later-onsets",
         ),
         pytest.param(
             LATE_SYMPTOM_ONSET,
@@ -110,10 +127,18 @@ SERIAL_INTERVAL_WITH_LEADING_ZERO = {
             math.exp(-0.8),
             id="serial-leading-zero-trailing-zeros",
         ),
+        pytest.param(
+            SERIAL_INTERVAL,
+            [2, 0, 2, 1],
+            [1, 1.5, 1.5, 0.8],
+            [0.8] * 3,
+            None,
+            id="serial-multiple-later-onsets",
+        ),
     ],
 )
 def test_poisson_likelihood_against_simulation(
-    delays,
+    delays: TimingInputs,
     onset_counts_vec: list[int],
     reproduction_number_vec: list[float],
     future_reproduction_number_vec: list[float],
