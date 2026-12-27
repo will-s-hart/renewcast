@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from functools import cache
 from statistics import NormalDist
 from typing import TYPE_CHECKING
 
@@ -217,38 +218,45 @@ def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
     from pytensor.tensor.shape import SpecifyShape
     from pytensor.tensor.subtensor import AdvancedIncSubtensor, IncSubtensor
 
-    if isinstance(value, pt.TensorConstant):
-        return pt.neq(value, 0)
-    if (node := value.owner) is not None:
-        operation = node.op
-        inputs = node.inputs
-        if operation == pt.second:
-            # An all-zero multiplier can become a fill with the input shape.
-            return pt.broadcast_to(_possible_nonzero(value=inputs[1]), value.shape)
-        if operation == pt.mul:
-            possible = _possible_nonzero(value=inputs[0])
-            for factor in inputs[1:]:
-                possible = possible & _possible_nonzero(value=factor)
-            return possible
-        if operation == pt.switch:
-            condition, left, right = inputs
-            left_support = _possible_nonzero(value=left)
-            right_support = _possible_nonzero(value=right)
-            if isinstance(condition, pt.TensorConstant):
-                return pt.where(condition, left_support, right_support)
-            # Either branch may be selected by a different draw.
-            return pt.broadcast_to(left_support | right_support, value.shape)
-        if (
-            isinstance(operation, (IncSubtensor, AdvancedIncSubtensor))
-            and operation.set_instead_of_inc
-        ):
-            base, update, *indices = inputs
-            return operation(
-                _possible_nonzero(value=base), _possible_nonzero(value=update), *indices
-            )
-        if operation == pt.alloc or isinstance(operation, (DimShuffle, SpecifyShape)):
-            return operation(_possible_nonzero(value=inputs[0]), *inputs[1:])
-    return pt.ones(value.shape, dtype="bool")
+    # Reuse support for shared inputs within this graph traversal.
+    @cache
+    def support_for(*, value: TensorVariable) -> TensorVariable:
+        if isinstance(value, pt.TensorConstant):
+            return pt.neq(value, 0)
+        if (node := value.owner) is not None:
+            operation = node.op
+            inputs = node.inputs
+            if operation == pt.second:
+                # An all-zero multiplier can become a fill with the input shape.
+                return pt.broadcast_to(support_for(value=inputs[1]), value.shape)
+            if operation == pt.mul:
+                possible = support_for(value=inputs[0])
+                for factor in inputs[1:]:
+                    possible = possible & support_for(value=factor)
+                return possible
+            if operation == pt.switch:
+                condition, left, right = inputs
+                left_support = support_for(value=left)
+                right_support = support_for(value=right)
+                if isinstance(condition, pt.TensorConstant):
+                    return pt.where(condition, left_support, right_support)
+                # Either branch may be selected by a different draw.
+                return pt.broadcast_to(left_support | right_support, value.shape)
+            if (
+                isinstance(operation, (IncSubtensor, AdvancedIncSubtensor))
+                and operation.set_instead_of_inc
+            ):
+                base, update, *indices = inputs
+                return operation(
+                    support_for(value=base), support_for(value=update), *indices
+                )
+            if operation == pt.alloc or isinstance(
+                operation, (DimShuffle, SpecifyShape)
+            ):
+                return operation(support_for(value=inputs[0]), *inputs[1:])
+        return pt.ones(value.shape, dtype="bool")
+
+    return support_for(value=value)
 
 
 def _diagnose(*, posterior: xr.Dataset, n_divergences: int) -> xr.Dataset:

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from math import factorial
+from time import process_time
 
 import numpy as np
 import pymc as pm
@@ -327,6 +328,34 @@ def test_zero_at_initial_point_allows_other_draws():
     evaluate = graph.compile_logp(vars=graph.potentials)
     assert evaluate(graph.initial_point()) == -np.inf
     assert np.isfinite(evaluate({"parameter": 1.0}))
+
+
+def test_custom_model_with_nested_changes() -> None:
+    n_changes = 14
+    n_observed_days = 60
+
+    def build_nested_changes(*, n_groups: int, n_days: int) -> pt.TensorVariable:
+        daily_by_group = pm.LogNormal("start", shape=(n_groups, n_days))
+        effect_vec = pm.LogNormal("effect", shape=n_changes)
+        day_vec = pt.arange(n_days)
+        for change in range(n_changes):
+            daily_by_group = pt.where(
+                day_vec >= 3 * (change + 1),
+                daily_by_group * effect_vec[change],
+                daily_by_group,
+            )
+        return daily_by_group
+
+    counts_vec = np.zeros(n_observed_days)
+    counts_vec[:2] = 1
+    start = process_time()
+    _build_model(
+        model=replace(ONSET, reproduction_number_model=build_nested_changes),
+        onset_counts_vec=counts_vec,
+    )
+    # Leave ample headroom for graph building across CI platforms. Expanding
+    # the shared branches separately took about a minute for these 14 steps.
+    assert process_time() - start < 10
 
 
 def test_require_parameter_to_fit():
