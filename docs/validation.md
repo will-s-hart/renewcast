@@ -62,6 +62,50 @@ The table shows the first failing assertion for each separate change.
 | Use geometric offspring counts with the same mean | 5.98600 | 0.29333 | Infection variance |
 | Share one incubation lag among infections on the same day | 3.00671 | -0.54407 | Onset correlation |
 
+## Poisson onset likelihood
+
+The slow checks in `tests/test_likelihood_simulation.py` use 100,000
+independent day-0 outbreaks per scenario, restarting the generator at
+seed 42 each time. A run matches when every onset count through the last
+observed day agrees, including trailing zeros. The frequency divides
+the matches by all 100,000 runs.
+
+The likelihood uses observed counts and daily R through day $T$. The
+simulator continues through $T+A+B$, where $A$ is the last transmission
+lag and $B$ is the last incubation lag (zero for serial intervals). In
+the [worked example](specs/poisson.md#two-observed-onsets), the two
+future paths change only the value of R on day 4, from 0 to 2. Both
+give the same match count with this seed.
+
+The standard symptom-onset delays have transmission masses `[0.5, 0.5]`
+from lag 0 and incubation masses `[0.25, 0.75]` from lag 1. The later
+delays use `[0.3, 0.7]` from lag 1 and `[0.6, 0.4]` from lag 2,
+respectively. The serial interval has masses `[0.4, 0.6]` from lag 2,
+or the equivalent `[0, 0.4, 0.6]` from lag 1.
+
+| Scenario | Observed onsets | R through $T$ | Likelihood | Matches | Frequency | Four standard errors |
+|---|---|---|---:|---:|---:|---:|
+| Symptom onset, day 0 only | 1 | 2 | 1 | 100,000 | 1 | 0 |
+| Symptom onset, worked example | 1, 1 | 2, 0.8 | 0.194700196 | 19,495 | 0.19495 | 0.005008665 |
+| Symptom onset, R changes on day 4 | 1, 1 | 2, 0.8 | 0.194700196 | 19,495 | 0.19495 | 0.005008665 |
+| Symptom onset, trailing zero | 1, 1, 0 | 2, 0.8, 0.8 | 0.075298553 | 7,550 | 0.07550 | 0.003337752 |
+| Symptom onset, two initial onsets | 2, 0, 1, 0 | 0.6, 1.4, 0.9, 0.5 | 0.096748200 | 9,647 | 0.09647 | 0.003739262 |
+| Symptom onset, later lags | 1, 0, 0, 1, 0 | 1.5, 1.5, 1.5, 1.5, 1.5 | 0.091690792 | 9,085 | 0.09085 | 0.003650394 |
+| Symptom onset, later lags with impossible onset | 1, 0, 1 | 1.5, 1.5, 1.5 | 0 | 0 | 0 | 0 |
+| Serial interval, day 0 only | 2 | 1 | 1 | 100,000 | 1 | 0 |
+| Serial interval, impossible onset | 1, 1 | 2, 0.8 | 0 | 0 | 0 | 0 |
+| Serial interval, leading zero with impossible onset | 1, 1 | 2, 0.8 | 0 | 0 | 0 | 0 |
+| Serial interval, trailing zeros | 1, 0, 0, 0 | 2, 0.8, 0.8, 0.8 | 0.449328964 | 45,101 | 0.45101 | 0.006291994 |
+| Serial interval, leading zero with trailing zeros | 1, 0, 0, 0 | 2, 0.8, 0.8, 0.8 | 0.449328964 | 45,101 | 0.45101 | 0.006291994 |
+
+All comparisons passed the tolerance $4\sqrt{x(1-x)/100000}$ from the
+[specification](specs/poisson.md#independent-simulation), where $x$ is
+the likelihood on the probability scale. The largest difference was
+1.07 standard errors, in the serial-interval trailing-zero checks.
+Each nondegenerate case had at least 7,550 matches and 54,899
+nonmatches. Impossible histories and day-0-only histories matched
+their exact probabilities of zero and one, respectively.
+
 ## Poisson risks
 
 The [independent simulation check](specs/poisson.md#independent-simulation)
