@@ -185,18 +185,67 @@ def _custom_transmission_support(
     # Only exclude days that are provably fixed at zero. One draw
     # (including the initial point) cannot establish this.
     import pymc as pm
+    import pytensor.tensor as pt
 
-    fixed_days = pm.pytensorf.constant_fold(
-        [reproduction_number_by_group[0, day] for day in range(n_days)],
+    days = [reproduction_number_by_group[0, day] for day in range(n_days)]
+    folded, *fixed_days = pm.pytensorf.constant_fold(
+        [reproduction_number_by_group, *days],
         raise_not_constant=False,
     )
     possible_transmission_vec = np.ones(n_days, dtype=bool)
+    # Indexing a symbolic tensor can hide a fixed assignment or mask.
+    # Check the full tensor as well as the individually folded days.
+    if isinstance(folded, pt.TensorVariable):
+        (support_by_group,) = pm.pytensorf.constant_fold(
+            [_possible_nonzero(value=folded)], raise_not_constant=False
+        )
+        if isinstance(support_by_group, np.ndarray):
+            possible_transmission_vec &= support_by_group[0]
     for day, value in enumerate(fixed_days):
         if isinstance(value, np.ndarray):
             if not np.isfinite(value) or value < 0:
                 raise ValueError("Return finite, nonnegative reproduction numbers.")
             possible_transmission_vec[day] = value > 0
     return possible_transmission_vec
+
+
+def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
+    # Propagate Boolean support through explicit masks and assignments.
+    # Leave unknown expressions eligible, regardless of their initial value.
+    import pytensor.tensor as pt
+    from pytensor.tensor.elemwise import DimShuffle
+    from pytensor.tensor.shape import SpecifyShape
+    from pytensor.tensor.subtensor import AdvancedIncSubtensor, IncSubtensor
+
+    if isinstance(value, pt.TensorConstant):
+        return pt.neq(value, 0)
+    if (node := value.owner) is not None:
+        operation = node.op
+        inputs = node.inputs
+        if operation == pt.mul:
+            possible = _possible_nonzero(value=inputs[0])
+            for factor in inputs[1:]:
+                possible = possible & _possible_nonzero(value=factor)
+            return possible
+        if operation == pt.switch:
+            condition, left, right = inputs
+            left_support = _possible_nonzero(value=left)
+            right_support = _possible_nonzero(value=right)
+            if isinstance(condition, pt.TensorConstant):
+                return pt.where(condition, left_support, right_support)
+            # Either branch may be selected by a different draw.
+            return pt.broadcast_to(left_support | right_support, value.shape)
+        if (
+            isinstance(operation, (IncSubtensor, AdvancedIncSubtensor))
+            and operation.set_instead_of_inc
+        ):
+            base, update, *indices = inputs
+            return operation(
+                _possible_nonzero(value=base), _possible_nonzero(value=update), *indices
+            )
+        if operation == pt.alloc or isinstance(operation, (DimShuffle, SpecifyShape)):
+            return operation(_possible_nonzero(value=inputs[0]), *inputs[1:])
+    return pt.ones(value.shape, dtype="bool")
 
 
 def _diagnose(*, posterior: xr.Dataset, n_divergences: int) -> xr.Dataset:

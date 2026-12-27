@@ -269,16 +269,58 @@ def test_invalid_fixed_custom_value(value):
         )
 
 
-def test_fixed_zero_in_custom_model():
-    def build_zero_first_day(*, n_groups, n_days):
-        return pt.stack([0.0, pm.LogNormal("later")])[None, :]
+def _build_stacked(*, n_groups, n_days):
+    return pt.stack([0.0, pm.LogNormal("later")])[None, :]
 
-    with pytest.raises(ValueError, match="day 1"):
+
+def _build_assigned(*, n_groups, n_days):
+    daily_by_group = pm.LogNormal("daily", shape=(n_groups, n_days))
+    return pt.set_subtensor(daily_by_group[0, 0], 0.0)
+
+
+def _build_masked(*, n_groups, n_days):
+    return pm.LogNormal("later") * np.array([[0.0, 1.0]])
+
+
+def _build_cutoff(*, n_groups, n_days):
+    active_vec = pt.where(pt.arange(n_days) < 2, 1.0, 0.0)
+    return pt.broadcast_to(pm.LogNormal("early") * active_vec, (n_groups, n_days))
+
+
+def _build_variable_first_day(*, n_groups, n_days):
+    parameter = pm.Normal("parameter", initval=0.0)
+    active = pt.where(parameter > 0, parameter, 0.0)
+    return pt.broadcast_to(active * pt.eq(pt.arange(n_days), 0), (n_groups, n_days))
+
+
+@pytest.mark.parametrize(
+    ("build", "counts", "day"),
+    [
+        (_build_stacked, [1, 1], 1),
+        (_build_assigned, [1, 1], 1),
+        (_build_masked, [1, 1], 1),
+        # Infections through day 1 can produce onsets through day 3.
+        (_build_cutoff, [1, 1, 1, 1, 1, 0], 4),
+        (_build_variable_first_day, [1, 1, 1, 1], 3),
+    ],
+)
+def test_fixed_zero_in_custom_model(build, counts, day):
+    with pytest.raises(ValueError, match=f"day {day}"):
         fit_model(
-            model=replace(ONSET, reproduction_number_model=build_zero_first_day),
-            onset_counts_vec=[1, 1],
+            model=replace(ONSET, reproduction_number_model=build),
+            onset_counts_vec=counts,
             rng=default_rng(42),
         )
+
+
+def test_zero_at_initial_point_allows_other_draws():
+    graph = _build_model(
+        model=replace(ONSET, reproduction_number_model=_build_variable_first_day),
+        onset_counts_vec=np.array([1, 1]),
+    )
+    evaluate = graph.compile_logp(vars=graph.potentials)
+    assert evaluate(graph.initial_point()) == -np.inf
+    assert np.isfinite(evaluate({"parameter": 1.0}))
 
 
 def test_require_parameter_to_fit():
