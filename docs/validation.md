@@ -75,7 +75,8 @@ simulator continues through $T+A+B$, where $A$ is the last transmission
 lag and $B$ is the last incubation lag (zero for serial intervals). In
 the [worked example](specs/poisson.md#two-observed-onsets), the two
 future paths change only the value of R on day 4, from 0 to 2. Both
-give the same match count with this seed.
+give the same match count with this seed. The two scenarios with two
+onsets on a later day use three future days at R = 0.8.
 
 The standard symptom-onset delays have transmission masses `[0.5, 0.5]`
 from lag 0 and incubation masses `[0.25, 0.75]` from lag 1. The later
@@ -90,6 +91,7 @@ or the equivalent `[0, 0.4, 0.6]` from lag 1.
 | Symptom onset, R changes on day 4 | 1, 1 | 2, 0.8 | 0.194700196 | 19,495 | 0.19495 | 0.005008665 |
 | Symptom onset, trailing zero | 1, 1, 0 | 2, 0.8, 0.8 | 0.075298553 | 7,550 | 0.07550 | 0.003337752 |
 | Symptom onset, two initial onsets | 2, 0, 1, 0 | 0.6, 1.4, 0.9, 0.5 | 0.096748200 | 9,647 | 0.09647 | 0.003739262 |
+| Symptom onset, two onsets on day 2 | 2, 1, 2 | 2, 1.5, 0.8 | 0.082006507 | 8,199 | 0.08199 | 0.003470595 |
 | Symptom onset, later lags | 1, 0, 0, 1, 0 | 1.5, 1.5, 1.5, 1.5, 1.5 | 0.091690792 | 9,085 | 0.09085 | 0.003650394 |
 | Symptom onset, later lags with impossible onset | 1, 0, 1 | 1.5, 1.5, 1.5 | 0 | 0 | 0 | 0 |
 | Serial interval, day 0 only | 2 | 1 | 1 | 100,000 | 1 | 0 |
@@ -97,14 +99,21 @@ or the equivalent `[0, 0.4, 0.6]` from lag 1.
 | Serial interval, leading zero with impossible onset | 1, 1 | 2, 0.8 | 0 | 0 | 0 | 0 |
 | Serial interval, trailing zeros | 1, 0, 0, 0 | 2, 0.8, 0.8, 0.8 | 0.449328964 | 45,101 | 0.45101 | 0.006291994 |
 | Serial interval, leading zero with trailing zeros | 1, 0, 0, 0 | 2, 0.8, 0.8, 0.8 | 0.449328964 | 45,101 | 0.45101 | 0.006291994 |
+| Serial interval, two onsets on day 2 | 2, 0, 2, 1 | 1, 1.5, 1.5, 0.8 | 0.079712724 | 8,122 | 0.08122 | 0.003425986 |
 
-All comparisons passed the tolerance $4\sqrt{x(1-x)/100000}$ from the
+All 14 comparisons passed the tolerance $4\sqrt{x(1-x)/100000}$ from the
 [specification](specs/poisson.md#independent-simulation), where $x$ is
 the likelihood on the probability scale. The largest difference was
-1.07 standard errors, in the serial-interval trailing-zero checks.
+1.76 standard errors for the serial-interval history with two onsets
+on day 2.
 Each nondegenerate case had at least 7,550 matches and 54,899
 nonmatches. Impossible histories and day-0-only histories matched
 their exact probabilities of zero and one, respectively.
+
+Temporarily omitting the Poisson log factorial doubled the likelihoods
+for the two histories with two onsets on day 2, to 0.164013014 and
+0.159425447 for symptom-onset and serial-interval timing, respectively.
+Both simulation comparisons failed with the term omitted.
 
 ## Poisson risks
 
