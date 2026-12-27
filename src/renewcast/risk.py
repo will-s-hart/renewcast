@@ -18,16 +18,28 @@ type _Future = float | np.floating | np.integer | xr.DataArray
 
 
 class _Model(Protocol):
-    timing: Literal["symptom_onset", "serial_interval"]
-    onset_to_transmission: Delay | None
-    incubation_period: Delay | None
-    serial_interval: Delay | None
+    @property
+    def timing(self) -> Literal["symptom_onset", "serial_interval"]: ...
+
+    @property
+    def onset_to_transmission(self) -> Delay | None: ...
+
+    @property
+    def incubation_period(self) -> Delay | None: ...
+
+    @property
+    def serial_interval(self) -> Delay | None: ...
 
 
 class _Fit(Protocol):
-    model: _Model
-    onset_counts_vec: ArrayLike
-    posterior: xr.Dataset
+    @property
+    def model(self) -> _Model: ...
+
+    @property
+    def onset_counts_vec(self) -> ArrayLike: ...
+
+    @property
+    def posterior(self) -> xr.Dataset: ...
 
 
 def compute_additional_case_risk(
