@@ -7,7 +7,7 @@ description: Write or independently check a model specification or derivation in
 
 ## Writing
 
-1. Take one `needs-spec` issue. Read `docs/names.md`, `docs/roadmap.md` and related specifications.
+1. If another specification pull request is open, don't start a new one: fix it if changes were requested, otherwise stop. If none is open, take one `needs-spec` issue. The limit of three agent pull requests doesn't stop you. Read `docs/names.md`, `docs/roadmap.md` and related specifications.
 2. Write `docs/specs/<topic>.md` with these parts:
    - assumptions, including what the model leaves out;
    - symbols, each matched to its name in `docs/names.md`;
