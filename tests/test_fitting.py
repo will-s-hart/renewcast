@@ -1,0 +1,203 @@
+from dataclasses import replace
+
+import numpy as np
+import pymc as pm
+import pytensor.tensor as pt
+import pytest
+import xarray as xr
+from numpy.random import default_rng
+
+from renewcast import (
+    ConstantReproductionNumber,
+    Delay,
+    Fit,
+    LognormalPrior,
+    Model,
+    PiecewiseReproductionNumber,
+    fit_model,
+)
+from renewcast.fitting import _build_model, _diagnose
+
+PRIOR = LognormalPrior(median=1.0, percentile_2_5=0.2)
+CONSTANT = ConstantReproductionNumber(prior=PRIOR)
+ONSET = Model(
+    reproduction_number_model=CONSTANT,
+    timing="symptom_onset",
+    incubation_period=Delay(first_lag=1, pmf_vec=[0.25, 0.75]),
+    onset_to_transmission=Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
+)
+SERIAL = Model(
+    reproduction_number_model=CONSTANT,
+    timing="serial_interval",
+    serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
+)
+PADDED = replace(SERIAL, serial_interval=Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]))
+
+
+def _data_log_likelihood(*, model, onset_counts_vec):
+    # Independent parameters let us test arbitrary paths, including zero R.
+    def build_daily(*, n_days, n_groups):
+        return pm.HalfNormal("daily", shape=(n_groups, n_days), default_transform=None)
+
+    graph = _build_model(
+        model=replace(model, reproduction_number_model=build_daily),
+        onset_counts_vec=np.asarray(onset_counts_vec),
+    )
+    return graph.compile_logp(vars=graph.potentials)
+
+
+def test_infection_day_and_zero_likelihood():
+    evaluate = _data_log_likelihood(model=ONSET, onset_counts_vec=[1, 1])
+    for last in (0.8, 3.0):
+        # Allow roundoff in the logarithm and subtraction.
+        assert evaluate({"daily": [[2.0, last]]}) == pytest.approx(
+            np.log(0.25) - 0.25, abs=1e-14
+        )
+    assert evaluate({"daily": [[0.0, 1.0]]}) == -np.inf
+
+
+@pytest.mark.parametrize("model", [SERIAL, PADDED])
+def test_each_zero_day_contributes(model):
+    totals = [
+        _data_log_likelihood(model=model, onset_counts_vec=[1] + [0] * day)(
+            {"daily": [[2.0] + [0.8] * day]}
+        )
+        for day in range(4)
+    ]
+    assert totals[0] == 0
+    # One product and a difference in double precision.
+    np.testing.assert_allclose(np.diff(totals), [0, -0.32, -0.48], atol=1e-15, rtol=0)
+
+
+@pytest.mark.parametrize("model", [ONSET, SERIAL])
+@pytest.mark.parametrize("onset_counts_vec", [[1, 0, 1, 2, 0, 1], [2, 0, 3, 0, 0]])
+def test_data_only_matches_daily_sums(model, onset_counts_vec):
+    from math import factorial
+
+    n_days = len(onset_counts_vec)
+    reproduction_number_vec = np.array([2, 0.8, 1.1, 0.4, 1.4, 0.3])[:n_days]
+    # Day-by-day sums with explicit lag keys from the guide.
+    if model is ONSET:
+        transmission, incubation = {0: 0.5, 1: 0.5}, {1: 0.25, 2: 0.75}
+    else:
+        transmission, incubation = {2: 0.4, 3: 0.6}, {0: 1}
+    expected = 0.0
+    for day, count in enumerate(onset_counts_vec[1:], start=1):
+        mean = sum(
+            onset_counts_vec[parent]
+            * transmission.get(infection - parent, 0)
+            * reproduction_number_vec[infection]
+            * incubation.get(day - infection, 0)
+            for parent in range(day)
+            for infection in range(parent, day + 1)
+        )
+        expected -= mean
+        if count:
+            expected += count * np.log(mean) - np.log(factorial(count))
+    evaluate = _data_log_likelihood(model=model, onset_counts_vec=onset_counts_vec)
+    # Allow roundoff from reordering the short sums and evaluating log-factorials.
+    assert evaluate({"daily": reproduction_number_vec[None, :]}) == pytest.approx(
+        expected, abs=1e-13
+    )
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        [],
+        [-1],
+        [0.5],
+        [1, np.nan],
+        [np.inf],
+        [[1]],
+        [1, None],
+        np.ma.array([1, 0], mask=[False, True]),
+        xr.DataArray([1, 0], coords={"day": [0, 2]}),
+    ],
+)
+def test_invalid_counts(counts):
+    with pytest.raises(ValueError, match="onset_counts_vec"):
+        fit_model(model=ONSET, onset_counts_vec=counts, rng=default_rng(42))
+
+
+@pytest.mark.parametrize(
+    ("model", "counts", "day"),
+    [
+        (ONSET, [0, 1, 1], 1),
+        (SERIAL, [1, 1], 1),
+        (PADDED, [1, 1], 1),
+        (ONSET, [1, 0, 0, 0, 1, 1], 4),
+    ],
+)
+def test_impossible_history(model, counts, day):
+    with pytest.raises(ValueError, match=f"day {day}"):
+        fit_model(model=model, onset_counts_vec=counts, rng=default_rng(42))
+
+
+@pytest.mark.parametrize("model", [ONSET, SERIAL])
+def test_guide_fit(model):
+    counts = [1, 0, 1, 2, 0, 1]
+    fit = fit_model(model=model, onset_counts_vec=counts, rng=default_rng(42))
+    assert isinstance(fit, Fit)
+    assert fit.model is model
+    np.testing.assert_array_equal(fit.onset_counts_vec, counts)
+    xr.testing.assert_equal(fit.posterior, fit.inference_data.posterior.to_dataset())
+    daily_da = fit.posterior["reproduction_number"]
+    assert daily_da.dims == ("chain", "draw", "group", "day")
+    assert daily_da.shape == (4, 1000, 1, 6)
+    np.testing.assert_array_equal(daily_da.day, np.arange(6))
+    np.testing.assert_array_equal(daily_da.group, [0])
+    assert (daily_da > 0).all()
+    assert (daily_da == daily_da.isel(day=0)).all()
+    assert np.isfinite(fit.diagnostics_ds.to_dataarray()).all()
+
+
+def test_piecewise_prior_and_change_day():
+    piecewise = PiecewiseReproductionNumber(
+        change_days_vec=(2,), priors=(PRIOR, LognormalPrior(median=3, percentile_2_5=1))
+    )
+    model = replace(ONSET, reproduction_number_model=piecewise)
+    graph = _build_model(model=model, onset_counts_vec=np.zeros(4))
+    periods = graph["period_reproduction_number"]
+    # Check both original-scale quantiles by the PyMC CDF. Allow float64
+    # roundoff from the normal quantile, log and inverse error function.
+    for values, probability in [([1.0, 3.0], 0.5), ([0.2, 1.0], 0.025)]:
+        actual = np.exp(pm.logcdf(periods, np.array(values)).eval())
+        np.testing.assert_allclose(actual, probability, rtol=0, atol=1e-13)
+
+    fit = fit_model(model=model, onset_counts_vec=[0, 0, 0, 0], rng=default_rng(42))
+    periods_da = fit.posterior["period_reproduction_number"]
+    assert not (periods_da[..., 0] == periods_da[..., 1]).all()
+    np.testing.assert_array_equal(
+        fit.posterior["reproduction_number"][:, :, 0, :], periods_da[..., [0, 0, 1, 1]]
+    )
+
+
+def test_weekly_function_and_trailing_zero():
+    def build_weekly(*, n_groups, n_days):
+        weekday = pm.LogNormal("weekday_reproduction_number", mu=0.0, sigma=0.5)
+        day_vec = pt.arange(n_days)
+        return pt.broadcast_to(
+            weekday * pt.where(day_vec % 7 < 5, 1.0, 0.5), (n_groups, n_days)
+        )
+
+    model = replace(ONSET, reproduction_number_model=build_weekly)
+    counts = np.array([1, 0, 1, 2, 0, 1, 0, 0])
+    fit = fit_model(model=model, onset_counts_vec=counts, rng=default_rng(42))
+    counts[-1] = 10
+    assert fit.onset_counts_vec[-1] == 0
+    np.testing.assert_array_equal(
+        fit.posterior["reproduction_number"][:, :, 0, :],
+        fit.posterior["weekday_reproduction_number"].values[..., None]
+        * [1, 1, 1, 1, 1, 0.5, 0.5, 1],
+    )
+
+
+def test_warn_on_disagreeing_chains():
+    draws_mat = default_rng(42).normal(size=(4, 500))
+    draws_mat[0] += 10
+    posterior = xr.Dataset({"parameter": (("chain", "draw"), draws_mat)})
+    with pytest.warns(RuntimeWarning, match="convergence.*R-hat"):
+        diagnostics_ds = _diagnose(posterior=posterior, n_divergences=0)
+    assert diagnostics_ds.max_rhat > 1.01
+    assert diagnostics_ds.min_bulk_ess < 400

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from math import inf
-from numbers import Real
+from numbers import Integral, Real
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from renewcast.delays import Delay
@@ -62,12 +63,47 @@ class ConstantReproductionNumber:
 
 
 @dataclass(frozen=True, kw_only=True)
+class PiecewiseReproductionNumber:
+    """Describe independent constant reproduction numbers over successive periods.
+
+    Parameters
+    ----------
+    change_days_vec : sequence of int
+        Strictly increasing first days of new periods after day 0.
+    priors : sequence of LognormalPrior
+        One independent prior per period in chronological order, starting
+        with the period that includes day 0.
+    """
+
+    change_days_vec: Sequence[int]
+    priors: Sequence[LognormalPrior]
+
+    def __post_init__(self) -> None:
+        """Validate and retain immutable copies of the period definitions."""
+        days = tuple(self.change_days_vec)
+        priors = tuple(self.priors)
+        if not days or any(
+            isinstance(day, bool) or not isinstance(day, Integral) or day <= previous
+            for day, previous in zip(days, (0, *days[:-1]), strict=True)
+        ):
+            raise ValueError(
+                "Use strictly increasing positive integers in change_days_vec."
+            )
+        if len(priors) != len(days) + 1 or not all(
+            isinstance(prior, LognormalPrior) for prior in priors
+        ):
+            raise ValueError("Supply one LognormalPrior per period in priors.")
+        object.__setattr__(self, "change_days_vec", days)
+        object.__setattr__(self, "priors", priors)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Model:
     """Describe a case-driven Poisson model with complete reporting.
 
     Parameters
     ----------
-    reproduction_number_model : ConstantReproductionNumber or callable
+    reproduction_number_model : ConstantReproductionNumber, PiecewiseReproductionNumber or callable
         A built-in description or a custom function with keyword-only
         arguments `n_groups` and `n_days`. The fitter expects the function
         to return a finite, nonnegative tensor of shape (group, day).
@@ -89,7 +125,11 @@ class Model:
         Fraction of onsets reported. The only supported value is 1.0.
     """
 
-    reproduction_number_model: ConstantReproductionNumber | _CustomReproductionNumber
+    reproduction_number_model: (
+        ConstantReproductionNumber
+        | PiecewiseReproductionNumber
+        | _CustomReproductionNumber
+    )
     timing: _Timing
     incubation_period: Delay | None = None
     onset_to_transmission: Delay | None = None
@@ -101,17 +141,23 @@ class Model:
 
     def __post_init__(self) -> None:
         """Validate the model and resolve the delays used in calculations."""
-        if self.reproduction_number_model is ConstantReproductionNumber:
+        if (
+            self.reproduction_number_model is ConstantReproductionNumber
+            or self.reproduction_number_model is PiecewiseReproductionNumber
+        ):
             raise TypeError(
                 "Set reproduction_number_model to an instance created with "
-                "ConstantReproductionNumber(prior=...)."
+                "ConstantReproductionNumber(prior=...) or PiecewiseReproductionNumber(change_days_vec=..., priors=...)."
             )
         if not (
-            isinstance(self.reproduction_number_model, ConstantReproductionNumber)
+            isinstance(
+                self.reproduction_number_model,
+                (ConstantReproductionNumber, PiecewiseReproductionNumber),
+            )
             or callable(self.reproduction_number_model)
         ):
             raise TypeError(
-                "Supply a ConstantReproductionNumber or a callable for "
+                "Supply a ConstantReproductionNumber, PiecewiseReproductionNumber or a callable for "
                 "reproduction_number_model."
             )
         if (
@@ -126,40 +172,57 @@ class Model:
             or self.reporting_probability != 1.0
         ):
             raise ValueError("Use reporting_probability=1.0 for complete reporting.")
-        object.__setattr__(self, "_timing_delays", self._resolve_timing_delays())
+        object.__setattr__(
+            self,
+            "_timing_delays",
+            _resolve_timing_delays(
+                timing=self.timing,
+                serial_interval=self.serial_interval,
+                incubation_period=self.incubation_period,
+                onset_to_transmission=self.onset_to_transmission,
+            ),
+        )
 
-    def _resolve_timing_delays(self) -> tuple[Delay, Delay]:
-        if not isinstance(self.timing, str) or self.timing not in (
-            "symptom_onset",
-            "serial_interval",
-        ):
-            raise ValueError("Choose timing 'symptom_onset' or 'serial_interval'.")
-        if self.timing == "serial_interval":
-            if (
-                not isinstance(self.serial_interval, Delay)
-                or self.serial_interval.first_lag < 1
-                or self.incubation_period is not None
-                or self.onset_to_transmission is not None
-            ):
-                raise ValueError(
-                    "For serial_interval timing supply only serial_interval "
-                    "starting at lag 1 or later."
-                )
-            return self.serial_interval, Delay(first_lag=0, pmf_vec=[1])
 
-        if self.serial_interval is not None:
-            raise ValueError("Omit serial_interval for symptom_onset timing.")
+def _resolve_timing_delays(
+    *,
+    timing: _Timing,
+    onset_to_transmission: Delay | None,
+    incubation_period: Delay | None,
+    serial_interval: Delay | None,
+) -> tuple[Delay, Delay]:
+    if not isinstance(timing, str) or timing not in (
+        "symptom_onset",
+        "serial_interval",
+    ):
+        raise ValueError("Choose timing 'symptom_onset' or 'serial_interval'.")
+    if timing == "serial_interval":
         if (
-            not isinstance(self.incubation_period, Delay)
-            or self.incubation_period.first_lag < 1
+            not isinstance(serial_interval, Delay)
+            or serial_interval.first_lag < 1
+            or incubation_period is not None
+            or onset_to_transmission is not None
         ):
-            raise ValueError("Supply incubation_period starting at lag 1 or later.")
-        if (
-            not isinstance(self.onset_to_transmission, Delay)
-            or self.onset_to_transmission.first_lag < 0
-        ):
-            raise ValueError("Supply onset_to_transmission starting at lag 0 or later.")
-        return self.onset_to_transmission, self.incubation_period
+            raise ValueError(
+                "For serial_interval timing supply only serial_interval "
+                "starting at lag 1 or later."
+            )
+        return serial_interval, Delay(first_lag=0, pmf_vec=[1])
+
+    if serial_interval is not None:
+        raise ValueError("Omit serial_interval for symptom_onset timing.")
+    if not isinstance(incubation_period, Delay) or incubation_period.first_lag < 1:
+        raise ValueError(
+            "For symptom_onset timing supply incubation_period starting at lag 1 or later."
+        )
+    if (
+        not isinstance(onset_to_transmission, Delay)
+        or onset_to_transmission.first_lag < 0
+    ):
+        raise ValueError(
+            "For symptom_onset timing supply onset_to_transmission starting at lag 0 or later."
+        )
+    return onset_to_transmission, incubation_period
 
 
 class _CustomReproductionNumber(Protocol):

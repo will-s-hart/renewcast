@@ -17,7 +17,7 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
 ]
-dependencies = ["numpy", "nutpie", "pymc>=6", "scipy", "xarray"]
+dependencies = ["arviz-stats", "numpy", "nutpie", "pymc>=6", "scipy", "xarray"]
 
 [project.urls]
 Documentation = "https://renewcast.readthedocs.io"
@@ -35,6 +35,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64"]
 
 # Keep in step with project.dependencies, which pip users get
 [tool.pixi.dependencies]
+arviz-stats = "*"
 numpy = "*"
 nutpie = "*"
 pymc = ">=6"

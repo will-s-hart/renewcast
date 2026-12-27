@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import gammaln, xlogy
 
 from renewcast.delays import Delay, _apply_delay
+from renewcast.model import Model, _resolve_timing_delays, _Timing
 
 if TYPE_CHECKING:
     from pytensor.tensor import TensorVariable
-
-_Timing = Literal["symptom_onset", "serial_interval"]
 
 
 def compute_poisson_log_likelihood(
@@ -73,7 +72,7 @@ def compute_poisson_log_likelihood(
             "number for each onset day."
         )
 
-    onset_to_transmission, incubation_period = _timing_delays(
+    onset_to_transmission, incubation_period = _resolve_timing_delays(
         timing=timing,
         onset_to_transmission=onset_to_transmission,
         incubation_period=incubation_period,
@@ -152,7 +151,7 @@ def build_poisson_log_likelihood(
     if reproduction_number_vec.ndim != 1:
         raise ValueError("Provide reproduction_number_vec as a vector of daily values.")
 
-    onset_to_transmission, incubation_period = _timing_delays(
+    onset_to_transmission, incubation_period = _resolve_timing_delays(
         timing=timing,
         onset_to_transmission=onset_to_transmission,
         incubation_period=incubation_period,
@@ -205,36 +204,23 @@ def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64
     return onset_counts_vec.astype(np.float64)
 
 
-def _timing_delays(
-    *,
-    timing: _Timing,
-    onset_to_transmission: Delay | None,
-    incubation_period: Delay | None,
-    serial_interval: Delay | None,
-) -> tuple[Delay, Delay]:
-    if timing == "serial_interval":
-        if (
-            not isinstance(serial_interval, Delay)
-            or serial_interval.first_lag < 1
-            or onset_to_transmission is not None
-            or incubation_period is not None
-        ):
-            raise ValueError(
-                "For serial_interval timing supply only serial_interval starting at lag 1 or later."
-            )
-        return serial_interval, Delay(first_lag=0, pmf_vec=[1])
-
-    if timing != "symptom_onset":
-        raise ValueError("Use timing='symptom_onset' or timing='serial_interval'.")
-    if (
-        not isinstance(onset_to_transmission, Delay)
-        or onset_to_transmission.first_lag < 0
-        or not isinstance(incubation_period, Delay)
-        or incubation_period.first_lag < 1
-        or serial_interval is not None
-    ):
+def _check_onset_support(
+    *, model: Model, onset_counts_vec: NDArray[np.float64]
+) -> None:
+    # Propagate possible sources through both delays using Boolean convolution.
+    # Multiplying small positive probabilities could underflow to a false zero.
+    possible_vec = onset_counts_vec > 0
+    for delay in model._timing_delays:
+        shifted_vec = np.zeros_like(possible_vec)
+        if delay.first_lag < possible_vec.size:
+            target_vec = shifted_vec[delay.first_lag :]
+            target_vec[:] = np.convolve(possible_vec, delay.pmf_vec > 0)[
+                : target_vec.size
+            ]
+        possible_vec = shifted_vec
+    impossible_vec = np.flatnonzero((onset_counts_vec[1:] > 0) & ~possible_vec[1:])
+    if impossible_vec.size:
         raise ValueError(
-            "For symptom_onset timing supply onset_to_transmission starting at lag 0 "
-            "or later and incubation_period starting at lag 1 or later."
+            f"No possible source for onsets on day {impossible_vec[0] + 1}. "
+            "Check onset_counts_vec and the delay distributions."
         )
-    return onset_to_transmission, incubation_period

@@ -1,11 +1,43 @@
-"""Internal conversions between labeled posterior draws and numeric arrays."""
+"""Fit results and conversions between labeled draws and numeric arrays."""
+
+from dataclasses import dataclass
 
 import numpy as np
 import xarray as xr
 from numpy.typing import NDArray
 
+from renewcast.model import Model
+
 _DRAW_DIMS = ("chain", "draw", "group")
 _HISTORY_DIMS = (*_DRAW_DIMS, "day")
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class Fit:
+    """A model fitted to one complete series of daily symptom onsets.
+
+    Attributes
+    ----------
+    model : Model
+        Description used to fit the data.
+    onset_counts_vec : ndarray
+        Observed counts by day including day 0 and trailing zeros.
+    inference_data : xarray.DataTree
+        ArviZ posterior and sampling statistics conditional on the observations.
+    diagnostics_ds : xarray.Dataset
+        Maximum R-hat, minimum bulk and tail effective sample sizes across
+        sampled parameters, and total divergences after warmup.
+    """
+
+    model: Model
+    onset_counts_vec: NDArray[np.float64]
+    inference_data: xr.DataTree
+    diagnostics_ds: xr.Dataset
+
+    @property
+    def posterior(self) -> xr.Dataset:
+        """Posterior draws with daily R indexed by chain, draw, group and day."""
+        return self.inference_data.posterior.to_dataset()
 
 
 def _stack_reproduction_number(*, posterior_da: xr.DataArray) -> NDArray[np.float64]:

@@ -7,11 +7,14 @@ def test_public_api():
     assert set(renewcast.__all__) == {
         "ConstantReproductionNumber",
         "Delay",
+        "Fit",
         "LognormalPrior",
         "Model",
+        "PiecewiseReproductionNumber",
         "__version__",
         "compute_additional_case_risk",
         "compute_additional_transmission_risk",
+        "fit_model",
         "simulate_outbreak",
         "simulate_continuation",
     }
