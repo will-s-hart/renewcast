@@ -94,7 +94,15 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 | Prior standard deviation on that scale | `sd` |
 | Median on the parameter's original scale | `median` |
 | 2.5th percentile on that scale | `percentile_2_5` |
+| First day of each new period after day 0 | `change_days_vec` |
+| Independent prior for each period in order | `priors` |
+| Reproduction number in one period | `period_reproduction_number` |
 | Model, observations and inference results together | `fit` |
+| ArviZ results of sampling | `inference_data` |
+| Summary of convergence checks | `diagnostics_ds` |
+| Maximum R-hat across sampled parameters | `max_r_hat` |
+| Minimum bulk and tail effective sample sizes | `min_bulk_effective_sample_size`, `min_tail_effective_sample_size` |
+| Number of divergences after warmup | `n_divergences` |
 
 ## Model choices
 

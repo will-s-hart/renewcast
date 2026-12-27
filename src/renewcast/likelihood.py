@@ -205,22 +205,36 @@ def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64
 
 
 def _check_onset_support(
-    *, model: Model, onset_counts_vec: NDArray[np.float64]
+    *,
+    model: Model,
+    onset_counts_vec: NDArray[np.float64],
+    possible_transmission_vec: NDArray[np.bool_],
 ) -> None:
     # Propagate possible sources through both delays using Boolean convolution.
     # Multiplying small positive probabilities could underflow to a false zero.
-    possible_vec = onset_counts_vec > 0
-    for delay in model._timing_delays:
-        shifted_vec = np.zeros_like(possible_vec)
-        if delay.first_lag < possible_vec.size:
-            target_vec = shifted_vec[delay.first_lag :]
-            target_vec[:] = np.convolve(possible_vec, delay.pmf_vec > 0)[
-                : target_vec.size
-            ]
-        possible_vec = shifted_vec
-    impossible_vec = np.flatnonzero((onset_counts_vec[1:] > 0) & ~possible_vec[1:])
+    onset_to_transmission, incubation_period = model._timing_delays
+    possible_infections_vec = (
+        _delay_support(possible_vec=onset_counts_vec > 0, delay=onset_to_transmission)
+        & possible_transmission_vec
+    )
+    possible_onsets_vec = _delay_support(
+        possible_vec=possible_infections_vec, delay=incubation_period
+    )
+    impossible_vec = np.flatnonzero(
+        (onset_counts_vec[1:] > 0) & ~possible_onsets_vec[1:]
+    )
     if impossible_vec.size:
         raise ValueError(
             f"No possible source for onsets on day {impossible_vec[0] + 1}. "
-            "Check onset_counts_vec and the delay distributions."
+            "Check onset_counts_vec, the delays and the reproduction number model."
         )
+
+
+def _delay_support(
+    *, possible_vec: NDArray[np.bool_], delay: Delay
+) -> NDArray[np.bool_]:
+    shifted_vec = np.zeros_like(possible_vec)
+    if delay.first_lag < possible_vec.size:
+        target_vec = shifted_vec[delay.first_lag :]
+        target_vec[:] = np.convolve(possible_vec, delay.pmf_vec > 0)[: target_vec.size]
+    return shifted_vec

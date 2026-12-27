@@ -1,4 +1,5 @@
 from dataclasses import replace
+from math import factorial
 
 import numpy as np
 import pymc as pm
@@ -72,8 +73,6 @@ def test_each_zero_day_contributes(model):
 @pytest.mark.parametrize("model", [ONSET, SERIAL])
 @pytest.mark.parametrize("onset_counts_vec", [[1, 0, 1, 2, 0, 1], [2, 0, 3, 0, 0]])
 def test_data_only_matches_daily_sums(model, onset_counts_vec):
-    from math import factorial
-
     n_days = len(onset_counts_vec)
     reproduction_number_vec = np.array([2, 0.8, 1.1, 0.4, 1.4, 0.3])[:n_days]
     # Day-by-day sums with explicit lag keys from the guide.
@@ -165,6 +164,16 @@ def test_piecewise_prior_and_change_day():
         actual = np.exp(pm.logcdf(periods, np.array(values)).eval())
         np.testing.assert_allclose(actual, probability, rtol=0, atol=1e-13)
 
+    # For independent periods the log density change in the first R
+    # is the same at either value of the second. Allow subtraction roundoff.
+    log_prior = graph.compile_logp(vars=graph.free_RVs, jacobian=False)
+    changes = [
+        log_prior({"period_reproduction_number_log__": np.log([1.0, second])})
+        - log_prior({"period_reproduction_number_log__": np.log([0.2, second])})
+        for second in (1.0, 3.0)
+    ]
+    assert changes[0] == pytest.approx(changes[1], abs=1e-13)
+
     fit = fit_model(model=model, onset_counts_vec=[0, 0, 0, 0], rng=default_rng(42))
     periods_da = fit.posterior["period_reproduction_number"]
     assert not (periods_da[..., 0] == periods_da[..., 1]).all()
@@ -199,5 +208,86 @@ def test_warn_on_disagreeing_chains():
     posterior = xr.Dataset({"parameter": (("chain", "draw"), draws_mat)})
     with pytest.warns(RuntimeWarning, match="convergence.*R-hat"):
         diagnostics_ds = _diagnose(posterior=posterior, n_divergences=0)
-    assert diagnostics_ds.max_rhat > 1.01
-    assert diagnostics_ds.min_bulk_ess < 400
+    assert diagnostics_ds.max_r_hat > 1.01
+    assert diagnostics_ds.min_bulk_effective_sample_size < 400
+
+
+@pytest.mark.parametrize("days", [(), (0,), (-1,), (2, 1), (2, 2), (True,), (1.5,)])
+def test_invalid_change_days(days):
+    with pytest.raises(ValueError, match="change_days_vec"):
+        PiecewiseReproductionNumber(
+            change_days_vec=days, priors=(PRIOR,) * (len(days) + 1)
+        )
+
+
+@pytest.mark.parametrize("priors", [(PRIOR,), (PRIOR, 0.5)])
+def test_one_prior_per_period(priors):
+    with pytest.raises(ValueError, match="one LognormalPrior per period"):
+        PiecewiseReproductionNumber(change_days_vec=(1,), priors=priors)
+
+
+def test_change_after_last_day():
+    piecewise = PiecewiseReproductionNumber(change_days_vec=(2,), priors=(PRIOR, PRIOR))
+    with pytest.raises(ValueError, match="change day"):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=piecewise),
+            onset_counts_vec=[1, 1],
+            rng=default_rng(42),
+        )
+
+
+def test_require_model_and_generator():
+    with pytest.raises(TypeError, match="Model"):
+        fit_model(model=None, onset_counts_vec=[1], rng=default_rng(42))  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="Generator"):
+        fit_model(model=ONSET, onset_counts_vec=[1], rng=42)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("shape", [(2,), (2, 2), (1, 1)])
+def test_require_group_and_day_axes(shape):
+    def build_wrong_shape(*, n_groups, n_days):
+        return pt.ones(shape)
+
+    with pytest.raises(ValueError, match="shape"):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=build_wrong_shape),
+            onset_counts_vec=[1, 1],
+            rng=default_rng(42),
+        )
+
+
+@pytest.mark.parametrize("value", [-1.0, np.inf, np.nan])
+def test_invalid_fixed_custom_value(value):
+    def build_invalid(*, n_groups, n_days):
+        return pt.full((n_groups, n_days), value)
+
+    with pytest.raises(ValueError, match="finite, nonnegative"):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=build_invalid),
+            onset_counts_vec=[1, 0],
+            rng=default_rng(42),
+        )
+
+
+def test_fixed_zero_in_custom_model():
+    def build_zero_first_day(*, n_groups, n_days):
+        return pt.stack([0.0, pm.LogNormal("later")])[None, :]
+
+    with pytest.raises(ValueError, match="day 1"):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=build_zero_first_day),
+            onset_counts_vec=[1, 1],
+            rng=default_rng(42),
+        )
+
+
+def test_require_parameter_to_fit():
+    def build_fixed(*, n_groups, n_days):
+        return pt.ones((n_groups, n_days))
+
+    with pytest.raises(ValueError, match="prior"):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=build_fixed),
+            onset_counts_vec=[1, 1],
+            rng=default_rng(42),
+        )

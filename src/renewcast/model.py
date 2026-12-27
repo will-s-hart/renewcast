@@ -80,20 +80,22 @@ class PiecewiseReproductionNumber:
 
     def __post_init__(self) -> None:
         """Validate and retain immutable copies of the period definitions."""
-        days = tuple(self.change_days_vec)
+        change_days_vec = tuple(self.change_days_vec)
         priors = tuple(self.priors)
-        if not days or any(
+        if not change_days_vec or any(
             isinstance(day, bool) or not isinstance(day, Integral) or day <= previous
-            for day, previous in zip(days, (0, *days[:-1]), strict=True)
+            for day, previous in zip(
+                change_days_vec, (0, *change_days_vec[:-1]), strict=True
+            )
         ):
             raise ValueError(
                 "Use strictly increasing positive integers in change_days_vec."
             )
-        if len(priors) != len(days) + 1 or not all(
+        if len(priors) != len(change_days_vec) + 1 or not all(
             isinstance(prior, LognormalPrior) for prior in priors
         ):
             raise ValueError("Supply one LognormalPrior per period in priors.")
-        object.__setattr__(self, "change_days_vec", days)
+        object.__setattr__(self, "change_days_vec", change_days_vec)
         object.__setattr__(self, "priors", priors)
 
 
@@ -147,7 +149,8 @@ class Model:
         ):
             raise TypeError(
                 "Set reproduction_number_model to an instance created with "
-                "ConstantReproductionNumber(prior=...) or PiecewiseReproductionNumber(change_days_vec=..., priors=...)."
+                "ConstantReproductionNumber(prior=...) or "
+                "PiecewiseReproductionNumber(change_days_vec=..., priors=...)."
             )
         if not (
             isinstance(

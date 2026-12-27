@@ -66,7 +66,6 @@ def fit_model(
             array_da=onset_counts_vec, first_day=0, name="onset_counts_vec"
         )
     counts_vec = _validate_onset_counts(onset_counts_vec=onset_counts_vec)
-    _check_onset_support(model=model, onset_counts_vec=counts_vec)
 
     import nutpie
 
@@ -106,6 +105,18 @@ def _build_model(*, model: Model, onset_counts_vec: NDArray[np.float64]) -> pm.M
             _build_reproduction_number(graph=graph, model=model, n_days=n_days),
             dims=("group", "day"),
         )
+        possible_transmission_vec = np.ones(n_days, dtype=bool)
+        if callable(model.reproduction_number_model):
+            possible_transmission_vec = _custom_transmission_support(
+                reproduction_number_by_group=reproduction_number_by_group, n_days=n_days
+            )
+        _check_onset_support(
+            model=model,
+            onset_counts_vec=onset_counts_vec,
+            possible_transmission_vec=possible_transmission_vec,
+        )
+        if not graph.free_RVs:
+            raise ValueError("Supply a prior on at least one parameter to fit.")
         pm.Potential(
             "onset_log_likelihood",
             build_poisson_log_likelihood(
@@ -155,7 +166,8 @@ def _build_reproduction_number(
         pm.Potential("valid_reproduction_number", pt.where(valid, 0.0, -np.inf))
         return daily_by_group
 
-    # The lower quantile is one normal quantile below the median on log R.
+    # On the log scale the median is the normal mean. The distance to
+    # the lower quantile fixes the standard deviation.
     log_median_vec = np.log([prior.median for prior in priors])
     log_lower_vec = np.log([prior.percentile_2_5 for prior in priors])
     log_sd_vec = (log_lower_vec - log_median_vec) / NormalDist().inv_cdf(0.025)
@@ -167,43 +179,65 @@ def _build_reproduction_number(
     return period_reproduction_number_vec[period_vec][None, :]
 
 
+def _custom_transmission_support(
+    *, reproduction_number_by_group: TensorVariable, n_days: int
+) -> NDArray[np.bool_]:
+    # Only exclude days that are provably fixed at zero. One draw
+    # (including the initial point) cannot establish this.
+    import pymc as pm
+
+    fixed_days = pm.pytensorf.constant_fold(
+        [reproduction_number_by_group[0, day] for day in range(n_days)],
+        raise_not_constant=False,
+    )
+    possible_transmission_vec = np.ones(n_days, dtype=bool)
+    for day, value in enumerate(fixed_days):
+        if isinstance(value, np.ndarray):
+            if not np.isfinite(value) or value < 0:
+                raise ValueError("Return finite, nonnegative reproduction numbers.")
+            possible_transmission_vec[day] = value > 0
+    return possible_transmission_vec
+
+
 def _diagnose(*, posterior: xr.Dataset, n_divergences: int) -> xr.Dataset:
     import arviz_stats as stats
 
-    # Check sampled parameters. Derived daily R may repeat or be fixed by design.
-    max_rhat = float(
+    # Reduce each parameter before combining them to avoid broadcasting
+    # unrelated dimensions. Keep undefined diagnostics so they trigger a warning.
+    max_r_hat = float(
         stats.rhat(posterior).max(skipna=False).to_dataarray().max(skipna=False)
     )
-    min_bulk_ess = float(
+    min_bulk_effective_sample_size = float(
         stats.ess(posterior, method="bulk")
         .min(skipna=False)
         .to_dataarray()
         .min(skipna=False)
     )
-    min_tail_ess = float(
+    min_tail_effective_sample_size = float(
         stats.ess(posterior, method="tail")
         .min(skipna=False)
         .to_dataarray()
         .min(skipna=False)
     )
     if not (
-        max_rhat <= 1.01
-        and min_bulk_ess >= 400
-        and min_tail_ess >= 400
+        max_r_hat <= 1.01
+        and min_bulk_effective_sample_size >= 400
+        and min_tail_effective_sample_size >= 400
         and n_divergences == 0
     ):
         warnings.warn(
-            f"Sampling convergence checks failed (max R-hat {max_rhat:.4f}, "
-            f"min bulk ESS {min_bulk_ess:.1f}, min tail ESS {min_tail_ess:.1f}, "
+            f"Sampling convergence checks failed (max R-hat {max_r_hat:.4f}, "
+            f"min bulk ESS {min_bulk_effective_sample_size:.1f}, "
+            f"min tail ESS {min_tail_effective_sample_size:.1f}, "
             f"{n_divergences} divergences). Inspect the chains before using this fit.",
             RuntimeWarning,
             stacklevel=3,
         )
     return xr.Dataset(
         {
-            "max_rhat": max_rhat,
-            "min_bulk_ess": min_bulk_ess,
-            "min_tail_ess": min_tail_ess,
+            "max_r_hat": max_r_hat,
+            "min_bulk_effective_sample_size": min_bulk_effective_sample_size,
+            "min_tail_effective_sample_size": min_tail_effective_sample_size,
             "n_divergences": n_divergences,
         }
     )

@@ -29,9 +29,9 @@ model = Model(
 
 The prior's median and 2.5th percentile are in secondary infections per
 primary case under constant conditions. Both must be finite, with
-`0 < percentile_2_5 < median`. For either timing, set
-`reproduction_number_model` to an instance created with
-`ConstantReproductionNumber(prior=...)`.
+`0 < percentile_2_5 < median`. This constant model uses one R
+for every day. Both timings also support changes on given days and custom
+R functions.
 
 ## Serial-interval timing
 
@@ -53,11 +53,120 @@ supplies the onset-to-transmission delay with its original first lag and
 all its probabilities. The `Model` keeps the supplied serial interval as
 its `serial_interval` field.
 
-## Replace the reproduction-number model
+## Fit one series
 
-Use `dataclasses.replace(model, reproduction_number_model=build_reproduction_number)`
-to make a new description with a custom R function. The function takes
-keyword-only `n_groups` and `n_days`. When used in fitting, it returns a
-finite, nonnegative PyTensor tensor with dimensions `(group, day)`.
-Construction stores the callable for fitting. See the [model design](decisions/0003-model-design.md#supply-a-prior-or-replace-the-r-model)
-for a weekday example.
+Start with either model above. Use one count for each consecutive day,
+including days with no onsets. Day 0 is given. The [likelihood](likelihood.md)
+uses every day after that, including zeros at the end of the series.
+
+```python
+from numpy.random import default_rng
+
+from renewcast import fit_model
+
+onset_counts_vec = [1, 0, 1, 2, 0, 1]
+fit = fit_model(model=model, onset_counts_vec=onset_counts_vec, rng=default_rng(42))
+serial_fit = fit_model(
+    model=serial_interval_model, onset_counts_vec=onset_counts_vec, rng=default_rng(42)
+)
+print(fit.diagnostics_ds)
+print(fit.posterior["reproduction_number"].mean(("chain", "draw")))
+```
+
+Each `Fit` keeps the original `model`, a copy of `onset_counts_vec` and the
+ArviZ results in `inference_data`. The `posterior` dataset gives daily R on
+the **infection day** with axes `chain, draw, group, day`. Here the single
+group has index 0 and days run from 0 to 5. To ask about
+[further onsets or infections](risk.md), pass the fit and a choice of
+future R to either risk function.
+
+Negative, fractional or missing counts raise an error. For an xarray
+vector with dimension `day`, use integer coordinates starting at zero
+with no gaps. The fitter reports the first positive count with no
+possible source. For example, the serial interval above rules out onsets
+on day 1 even with a positive day-0 count. With only day 0 or all counts
+zero, the data give no information about R.
+
+### Check the sampler
+
+PyMC builds the model and nutpie runs four chains, each with 1,000 warmup
+iterations and 1,000 retained draws. The fitter issues a `RuntimeWarning`
+if the following checks fail. Inspect the chains and model before using
+the results. The checks summarize the sampled parameters, so a constant R
+is checked once despite appearing on every day.
+
+| Field in `fit.diagnostics_ds` | Check |
+|---|---|
+| `max_r_hat` | Largest rank-normalized R-hat is at most 1.01 |
+| `min_bulk_effective_sample_size` | Smallest bulk effective sample size is at least 400 |
+| `min_tail_effective_sample_size` | Smallest tail effective sample size is at least 400 |
+| `n_divergences` | No divergences after warmup |
+
+The effective sample size threshold corresponds to 100 per chain.
+For individual draws see `fit.inference_data.sample_stats`.
+
+### Change R on given days
+
+Give each period an independent lognormal prior. A change day belongs to
+the new period. For these six days the first R applies on days 0–2 and
+the second on days 3–5.
+
+```python
+from dataclasses import replace
+
+from renewcast import PiecewiseReproductionNumber
+
+piecewise_model = replace(
+    model,
+    reproduction_number_model=PiecewiseReproductionNumber(
+        change_days_vec=(3,),
+        priors=(
+            LognormalPrior(median=1.0, percentile_2_5=0.2),
+            LognormalPrior(median=0.8, percentile_2_5=0.3),
+        ),
+    ),
+)
+piecewise_fit = fit_model(
+    model=piecewise_model, onset_counts_vec=onset_counts_vec, rng=default_rng(42)
+)
+```
+
+Supply strictly increasing change days from day 1 through the last
+observed day. The sampled values are available by `period` in
+`piecewise_fit.posterior["period_reproduction_number"]`.
+
+### Fit a custom weekly pattern
+
+The function runs inside the PyMC model and supplies its own priors.
+Use continuous parameters suitable for nutpie. Leave the name
+`reproduction_number` for the fitter. Here day 0 is Monday and R halves
+on weekends.
+
+```python
+import pymc
+import pytensor.tensor as tensor
+
+
+def build_weekly_reproduction_number(
+    *, n_groups: int, n_days: int
+) -> tensor.TensorVariable:
+    weekday = pymc.LogNormal("weekday_reproduction_number", mu=0.0, sigma=0.5)
+    day_vec = tensor.arange(n_days)
+    return tensor.broadcast_to(
+        weekday * tensor.where(day_vec % 7 < 5, 1.0, 0.5), (n_groups, n_days)
+    )
+
+
+weekly_model = replace(
+    model, reproduction_number_model=build_weekly_reproduction_number
+)
+weekly_fit = fit_model(
+    model=weekly_model, onset_counts_vec=[1, 0, 1, 2, 0, 1, 0, 0], rng=default_rng(42)
+)
+```
+
+Return a finite, nonnegative tensor of shape `(n_groups, n_days)`.
+A draw that gives zero mean for a positive count has zero likelihood.
+The fitter checks for fixed zero values that PyMC can resolve before
+sampling. For arbitrary functions, make sure the prior allows a path
+that can explain the observations.

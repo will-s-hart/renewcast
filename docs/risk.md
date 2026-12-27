@@ -44,7 +44,8 @@ intervals use the last serial lag for $A$ and zero for $B$.
 
 ## Example with one draw
 
-Fitting is still in development. This example supplies the model, counts
+For a [fitted model](model.md#fit-one-series), pass the returned `Fit` directly.
+This example supplies the model, counts
 and a labeled posterior directly for the [two observed onsets](specs/poisson.md#two-observed-onsets)
 in the specification.
 
