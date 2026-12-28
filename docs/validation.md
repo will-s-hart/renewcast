@@ -175,9 +175,10 @@ same chain. Use the sampled constant R, which appears on every day in
 the fit, and break any ties uniformly. Each replicate contributes
 one of five ranks. Compare the five bin counts to 20 each using
 Pearson's chi-square test with four degrees of freedom. Reject at
-`p < 0.005` for each timing, for a nominal chance of false rank
-rejection of at most 1% across the two tests. This rate is approximate
-because of the chi-square approximation and the use of MCMC draws.
+`p < 0.005` for each timing. Summing the multinomial probabilities
+of the rejecting histograms gives a false-rejection rate of 0.4861%
+per timing and 0.9699% across the two independent timings under exact
+uniform ranks. The sampler approximates exact posterior draws.
 
 Check convergence separately for each fit. Require finite R-hat at
 most 1.01, finite bulk and tail effective sample sizes of at least 400
@@ -193,3 +194,36 @@ The fitting model now expects onsets on days 1 and 2 from the initial
 cohort, whereas the generating process can contribute only the
 lag-2 mass by the cutoff. Apply the same rank threshold to the
 shifted fits.
+
+### Recorded run
+
+Run `pixi run test-slow -s tests/test_parameter_recovery.py` to repeat
+the two checks and print the rank counts and diagnostics. The run on
+2026-12-28 used Python 3.14.11, NumPy 2.5.5, SciPy 1.18.1, PyMC 6.5.1,
+and nutpie 0.16.11.
+
+| Fit | Rank counts, 0–4 | Chi-square | p-value | Max R-hat | Min bulk ESS | Min tail ESS | Divergences |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Symptom onset | 25, 21, 15, 20, 19 | 2.6 | 0.626823 | 1.00402 | 1396.62 | 1857.27 | 0 |
+| Serial interval | 15, 24, 21, 23, 17 | 3.0 | 0.557825 | 1.00568 | 1313.19 | 1961.62 | 0 |
+| Serial interval fitted one day early | 4, 5, 10, 10, 71 | 164.1 | 1.92964e-34 | 1.00647 | 1353.95 | 1667.81 | 0 |
+
+All 200 fits met the convergence criteria. Two symptom-onset outbreaks
+and 13 serial-interval outbreaks had no onsets after day 0. The last
+observed day had zero onsets in 25 symptom-onset outbreaks and 13
+serial-interval outbreaks. The test fitted all of those series through
+the cutoff. All 100 shifted fits also met the convergence criteria.
+The shifted rank test rejected and saved its ranks, generating values,
+counts, and diagnostics in `rank-failure.npz` in pytest's temporary
+directory.
+
+To reproduce the lag shift, copy the test to a temporary file. Add
+`from dataclasses import replace` and change `model=model` in the
+`fit_model` call to
+`model=replace(model, serial_interval=Delay(first_lag=1, pmf_vec=[0.4, 0.6]))`.
+Leave the simulator call unchanged. From the repository root run
+
+```bash
+pixi run pytest -c pyproject.toml -o addopts='' --strict-markers -m slow \
+    -s /path/to/test_shifted_serial.py -k serial-interval
+```
