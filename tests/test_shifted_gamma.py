@@ -87,7 +87,9 @@ def test_exponential_probabilities_including_small_tail(last_lag):
 
 
 @pytest.mark.parametrize("name", ["first_lag", "last_lag"])
-@pytest.mark.parametrize("value", [True, np.bool_(False), 1.0, 1.5])
+@pytest.mark.parametrize(
+    "value", [True, np.bool_(False), 1.0, 1.5, np.timedelta64(1, "ns")]
+)
 def test_shifted_gamma_requires_integer_lags(name, value):
     arguments = {"first_lag": 0, "mean": 2, "sd": 1, "last_lag": 3}
     arguments[name] = value

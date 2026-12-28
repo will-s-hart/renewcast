@@ -106,6 +106,11 @@ class Delay:
         float
             Unconditional probability that the lag exceeds last_lag.
         """
+        # NumPy treats durations as integers, even for nanosecond units.
+        if isinstance(first_lag, np.timedelta64) or isinstance(
+            last_lag, np.timedelta64
+        ):
+            raise TypeError("Provide first_lag and last_lag as integer counts of days.")
         first_lag = _require_integer_lag(lag=first_lag, name="first_lag")
         last_lag = _require_integer_lag(lag=last_lag, name="last_lag")
         if first_lag < 0:
