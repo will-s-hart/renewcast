@@ -7,7 +7,7 @@ description: Write or independently check a model specification or derivation in
 
 ## Writing
 
-1. First finish or fix any open specification pull request from the GitHub account you are using that is an unfinished draft, has requested changes, fails its checks or conflicts with `main`. Skip one that is waiting for a person who hasn't answered yet, and leave those from other accounts to their owners.
+1. First finish or fix any open specification pull request from the GitHub account you are using that is an unfinished draft, has requested changes, fails its checks or conflicts with `main`. Skip one if what it needs next is a person's answer, and leave those from other accounts to their owners.
 2. Otherwise take one `needs-spec` issue. If three agent pull requests are already open, you may still start one, but only if no other specification pull request is open. Don't count a pull request towards the three if it or its linked issue is labeled `needs-decision`. A specification with that label still counts as an open specification.
 3. Read `docs/names.md`, `docs/roadmap.md` and related specifications.
 4. Write `docs/specs/<topic>.md` with these parts:
