@@ -7,9 +7,10 @@ description: Write or independently check a model specification or derivation in
 
 ## Writing
 
-1. First finish or fix any open specification pull request from the GitHub account you are using that is an unfinished draft, has requested changes, fails its checks or conflicts with `main`. Leave those from other accounts to their owners. Otherwise take one `needs-spec` issue. If three agent pull requests are already open, not counting those labeled `needs-decision`, you may still start one, but only if no other specification pull request is open. For that last condition, one labeled `needs-decision` does count.
-2. Read `docs/names.md`, `docs/roadmap.md` and related specifications.
-3. Write `docs/specs/<topic>.md` with these parts:
+1. First finish or fix any open specification pull request from the GitHub account you are using that is an unfinished draft, has requested changes, fails its checks or conflicts with `main`. Skip one that is waiting for a person who hasn't answered yet, and leave those from other accounts to their owners.
+2. Otherwise take one `needs-spec` issue. If three agent pull requests are already open, you may still start one, but only if no other specification pull request is open. Don't count a pull request towards the three if it or its linked issue is labeled `needs-decision`. A specification with that label still counts as an open specification.
+3. Read `docs/names.md`, `docs/roadmap.md` and related specifications.
+4. Write `docs/specs/<topic>.md` with these parts:
    - assumptions, including what the model leaves out;
    - symbols, each matched to its name in `docs/names.md`;
    - the model, with the range of every sum and the first lag of every delay;
@@ -17,9 +18,9 @@ description: Write or independently check a model specification or derivation in
    - the risks, stating what each conditions on;
    - special cases with known answers;
    - independent checks to run, with tolerances and where they come from.
-4. Test each result numerically with a short throwaway simulation. Describe the simulation and its result in the pull request.
-5. Give sources for results taken from the literature. Mark anything you could not verify.
-6. Open a pull request with the label `math`.
+5. Test each result numerically with a short throwaway simulation. Describe the simulation and its result in the pull request.
+6. Give sources for results taken from the literature. Mark anything you could not verify.
+7. Open a pull request with the label `math`.
 
 ## Checking someone else's
 
