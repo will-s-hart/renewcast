@@ -87,7 +87,7 @@ Agents can merge changes to the math without a person, so these checks are requi
 
 ## Merging and releases
 
-Work reaches `main` only by pull request. A small GitHub workflow merges it once automated tests and the independent-review check pass and it has neither the `hold` nor the `needs-decision` label. Agents do not push to `main` directly.
+Work reaches `main` only by pull request. A small GitHub workflow merges it once automated tests and the independent-review check pass and it has neither the `hold` nor the `needs-decision` label. A `needs-decision` label on an open issue that it closes also stops the merge. Agents do not push to `main` directly.
 
 A person must approve:
 - every release. When the maintainer merges a pull request that raises the version, a workflow publishes it to PyPI, then creates the tag and the GitHub release. A merge by any other account doesn't publish;

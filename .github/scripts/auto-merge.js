@@ -8,7 +8,7 @@ const MATH_PATHS = ['docs/specs/', 'tests/reference/']
 const MAX_FILES = 300
 
 // Reason not to merge, or null if the pull request may be merged
-function blockingReason({ pr, files, statuses, checkRuns, authors, repo }) {
+function blockingReason({ pr, issues, files, statuses, checkRuns, authors, repo }) {
   if (pr.draft) return 'draft'
   if (pr.base.ref !== 'main') return 'does not target main'
   if (!pr.head.repo || pr.head.repo.full_name !== repo) return 'comes from a fork'
@@ -16,6 +16,8 @@ function blockingReason({ pr, files, statuses, checkRuns, authors, repo }) {
   const labels = pr.labels.map((label) => label.name)
   const blocking = labels.find((name) => BLOCKING_LABELS.includes(name))
   if (blocking) return `has the label ${blocking}`
+  const undecided = issues.find((issue) => issue.labels.includes('needs-decision'))
+  if (undecided) return `linked issue #${undecided.number} has the label needs-decision`
 
   if (files.length > MAX_FILES) return 'changes too many files'
   const paths = files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))
@@ -39,9 +41,28 @@ function blockingReason({ pr, files, statuses, checkRuns, authors, repo }) {
   return null
 }
 
+// Open issues in this repository that merging the pull request would close
+async function linkedIssues({ github, owner, repo, number }) {
+  const { repository } = await github.graphql(
+    `query ($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
+          closingIssuesReferences(first: 50) {
+            nodes { number state repository { nameWithOwner } labels(first: 100) { nodes { name } } }
+          }
+        }
+      }
+    }`,
+    { owner, repo, number },
+  )
+  return repository.pullRequest.closingIssuesReferences.nodes
+    .filter((issue) => issue.state === 'OPEN' && issue.repository.nameWithOwner === `${owner}/${repo}`)
+    .map((issue) => ({ number: issue.number, labels: issue.labels.nodes.map((label) => label.name) }))
+}
+
 // GitHub didn't do these two steps after a merge by the workflow's token. A failure here only
 // leaves something to tidy up, so it never stops the other merges.
-async function cleanUp({ github, core, owner, repo, pr }) {
+async function cleanUp({ github, core, owner, repo, pr, issues }) {
   const attempt = async (what, action) => {
     try {
       await action()
@@ -50,18 +71,7 @@ async function cleanUp({ github, core, owner, repo, pr }) {
     }
   }
   await attempt('close its issues', async () => {
-    const { repository } = await github.graphql(
-      `query ($owner: String!, $repo: String!, $number: Int!) {
-        repository(owner: $owner, name: $repo) {
-          pullRequest(number: $number) {
-            closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } }
-          }
-        }
-      }`,
-      { owner, repo, number: pr.number },
-    )
-    for (const issue of repository.pullRequest.closingIssuesReferences.nodes) {
-      if (issue.state !== 'OPEN' || issue.repository.nameWithOwner !== `${owner}/${repo}`) continue
+    for (const issue of issues) {
       await github.rest.issues.update({
         owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'completed',
       })
@@ -94,8 +104,15 @@ async function run({ github, context, core, authors }) {
     // Statuses and checks belong to the exact commit, so a new push needs new reviews
     const { data: combined } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: sha, per_page: 100 })
     const { data: checks } = await github.rest.checks.listForRef({ owner, repo, ref: sha, check_name: 'ci', filter: 'latest' })
+    let issues
+    try {
+      issues = await linkedIssues({ github, owner, repo, number: pr.number })
+    } catch (error) {
+      core.warning(`#${pr.number}: not merged, could not read its linked issues, ${error.message}`)
+      continue
+    }
     const reason = blockingReason({
-      pr, files, statuses: combined.statuses, checkRuns: checks.check_runs, authors: authorList, repo: `${owner}/${repo}`,
+      pr, issues, files, statuses: combined.statuses, checkRuns: checks.check_runs, authors: authorList, repo: `${owner}/${repo}`,
     })
     if (reason) {
       core.info(`#${pr.number}: not merged, ${reason}`)
@@ -110,7 +127,7 @@ async function run({ github, context, core, authors }) {
       core.warning(`#${pr.number}: could not be merged, ${error.message}`)
       continue
     }
-    await cleanUp({ github, core, owner, repo, pr })
+    await cleanUp({ github, core, owner, repo, pr, issues })
   }
   if (merged) {
     await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: 'ci.yml', ref: 'main' })
