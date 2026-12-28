@@ -1,0 +1,167 @@
+from math import exp, fsum
+
+import numpy as np
+import pytest
+
+from renewcast import Delay
+
+# docs/specs/continuous-delays.md gives 12 decimals. Allow half a unit
+# in the final place plus 1e-13 for platform differences in gamma functions.
+_TABLE_TOLERANCE = 6e-13
+_SERIAL_INTERVAL_VEC = [
+    0.239659308187,
+    0.368555593254,
+    0.203622555781,
+    0.106217796243,
+    0.054377073063,
+    0.027567673472,
+]
+_EXAMPLES = [
+    (0, 1, 1, 2, 0.085548214869, [0.402295065911, 0.436957319556, 0.160747614534]),
+    (
+        1,
+        1.5,
+        1,
+        4,
+        0.024396050504,
+        [0.722210511984, 0.196667172353, 0.056542061490, 0.024580254173],
+    ),
+    (1, 2.6, 1.5, 6, 0.027068353109, _SERIAL_INTERVAL_VEC),
+    (3, 4.6, 1.5, 8, 0.027068353109, _SERIAL_INTERVAL_VEC),
+]
+
+
+@pytest.mark.parametrize(
+    ("first_lag", "mean", "sd", "last_lag", "expected_tail", "expected_vec"), _EXAMPLES
+)
+def test_shifted_gamma_calendar_days(
+    first_lag, mean, sd, last_lag, expected_tail, expected_vec
+):
+    delay, removed_mass = Delay.from_shifted_gamma(
+        first_lag=first_lag, mean=mean, sd=sd, last_lag=last_lag
+    )
+
+    assert delay.first_lag == first_lag
+    assert delay.pmf_vec.shape == (last_lag - first_lag + 1,)
+    assert delay.compute_probability(lag=first_lag - 1) == 0.0
+    assert delay.compute_probability(lag=last_lag + 1) == 0.0
+    for lag, expected in enumerate(expected_vec, start=first_lag):
+        assert delay.compute_probability(lag=lag) == pytest.approx(
+            expected, abs=_TABLE_TOLERANCE
+        )
+    assert removed_mass == pytest.approx(expected_tail, abs=_TABLE_TOLERANCE)
+    # Allow one float64 epsilon for the final division.
+    assert fsum(delay.pmf_vec) == pytest.approx(1.0, abs=np.finfo(float).eps)
+
+    single, single_tail = Delay.from_shifted_gamma(
+        first_lag=first_lag, mean=mean, sd=sd, last_lag=first_lag
+    )
+    assert single.first_lag == first_lag
+    np.testing.assert_array_equal(single.pmf_vec, [1.0])
+    first_mass = delay.pmf_vec[0] * (1 - removed_mass)
+    assert single_tail == pytest.approx(1 - first_mass, abs=1e-13)
+
+    with pytest.raises(ValueError, match="last_lag"):
+        Delay.from_shifted_gamma(
+            first_lag=first_lag, mean=mean, sd=sd, last_lag=first_lag - 1
+        )
+
+
+@pytest.mark.parametrize("last_lag", [2, 40])
+def test_exponential_probabilities_including_small_tail(last_lag):
+    delay, removed_mass = Delay.from_shifted_gamma(
+        first_lag=0, mean=1, sd=1, last_lag=last_lag
+    )
+    raw_vec = np.array(
+        [exp(-1)]
+        + [exp(-(lag - 1)) * (1 - exp(-1)) ** 2 for lag in range(1, last_lag + 1)]
+    )
+    # The specification allows for cancellation in the gamma survival terms
+    # at day 40. An absolute tolerance would hide a missing tail.
+    np.testing.assert_allclose(
+        delay.pmf_vec * (1 - removed_mass), raw_vec, rtol=1e-10, atol=0
+    )
+    assert removed_mass == pytest.approx(
+        exp(-last_lag) * (1 - exp(-1)), rel=1e-10, abs=0
+    )
+
+
+@pytest.mark.parametrize("name", ["first_lag", "last_lag"])
+@pytest.mark.parametrize("value", [True, np.bool_(False), 1.0, 1.5])
+def test_shifted_gamma_requires_integer_lags(name, value):
+    arguments = dict(first_lag=0, mean=2, sd=1, last_lag=3)
+    arguments[name] = value
+    with pytest.raises(TypeError, match=name):
+        Delay.from_shifted_gamma(**arguments)
+
+
+@pytest.mark.parametrize("name", ["mean", "sd"])
+@pytest.mark.parametrize("value", [True, np.bool_(True), "2", 2j, [2]])
+def test_shifted_gamma_requires_real_moments(name, value):
+    arguments = dict(first_lag=0, mean=2, sd=1, last_lag=3)
+    arguments[name] = value
+    with pytest.raises(TypeError, match=name):
+        Delay.from_shifted_gamma(**arguments)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("first_lag", -1),
+        ("mean", 1),
+        ("mean", 0.9),
+        ("mean", np.inf),
+        ("mean", np.nan),
+        ("mean", 10**400),
+        ("sd", 0),
+        ("sd", -1),
+        ("sd", np.inf),
+        ("sd", np.nan),
+    ],
+)
+def test_shifted_gamma_rejects_invalid_parameters(name, value):
+    arguments = dict(first_lag=1, mean=2, sd=1, last_lag=3)
+    arguments[name] = value
+    with pytest.raises(ValueError, match=name):
+        Delay.from_shifted_gamma(**arguments)
+
+
+@pytest.mark.parametrize("sd", [1e-200, 1e200])
+def test_unrepresentable_gamma_parameters(sd):
+    with pytest.raises(ValueError, match="mean.*sd"):
+        Delay.from_shifted_gamma(first_lag=0, mean=1, sd=sd, last_lag=3)
+
+
+def test_shifted_gamma_rejects_underflow_of_retained_probability():
+    with pytest.raises(ValueError, match="last_lag"):
+        Delay.from_shifted_gamma(first_lag=0, mean=100, sd=1, last_lag=2)
+
+
+@pytest.mark.slow
+def test_shifted_gamma_against_simulated_calendar_days():
+    rng = np.random.default_rng(42)
+    n_draws = 2_000_000
+    for first_lag, mean, sd, last_lag, _, _ in _EXAMPLES:
+        delay, removed_mass = Delay.from_shifted_gamma(
+            first_lag=first_lag, mean=mean, sd=sd, last_lag=last_lag
+        )
+        start_vec = rng.uniform(size=n_draws)
+        duration_vec = rng.gamma(
+            shape=((mean - first_lag) / sd) ** 2,
+            scale=sd**2 / (mean - first_lag),
+            size=n_draws,
+        )
+        lag_vec = np.floor(start_vec + first_lag + duration_vec).astype(int)
+        counts_vec = np.bincount(lag_vec, minlength=last_lag + 1)[
+            first_lag : last_lag + 1
+        ]
+        n_retained = counts_vec.sum()
+        # Four binomial standard errors per comparison, allowing for the
+        # 42 comparisons specified across the four examples.
+        for observed_vec, expected_vec, total in [
+            (counts_vec, delay.pmf_vec * (1 - removed_mass), n_draws),
+            (counts_vec, delay.pmf_vec, n_retained),
+            (np.array([n_draws - n_retained]), np.array([removed_mass]), n_draws),
+        ]:
+            error_vec = np.sqrt(expected_vec * (1 - expected_vec) / total)
+            assert np.all(np.abs(observed_vec / total - expected_vec) <= 4 * error_vec)
