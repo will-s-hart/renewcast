@@ -42,7 +42,7 @@ Each open issue has exactly one state label.
 ## Keeping progress real
 
 - **Limited work in progress.** At most three agent pull requests are open. At the limit, builders finish existing work instead of starting more.
-- **Specifications are not held up.** At that limit, the Scientist may still open one specification, if no other specification pull request is open.
+- **Specifications are not held up.** At that limit, the Scientist may still open one specification, if no other specification pull request is open. One that waits for a person counts as open here.
 - **Waiting for a person.** Pull requests labeled `needs-decision` don't count toward that limit.
 - **Milestone first.** At least three of every four merged changes serve the current milestone.
 - **Hard tasks first.** The Lead marks the riskiest ready issue as next. Builders take it unless it is blocked.
