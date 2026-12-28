@@ -141,6 +141,44 @@ def test_shifted_gamma_rejects_underflow_of_retained_probability():
         Delay.from_shifted_gamma(first_lag=0, mean=100, sd=1, last_lag=2)
 
 
+def test_shifted_gamma_rejects_subnormal_retained_mass():
+    # The retained totals straddle the smallest normal float64. Integrating
+    # (2 - x) * dgamma(x, mean^2, scale=1/mean) on [1, 2] in R gives
+    # about 1.1e-306 and 2.5e-310 respectively. Lag zero underflows.
+    delay, _ = Delay.from_shifted_gamma(first_lag=0, mean=21.7, sd=1, last_lag=1)
+    assert delay.compute_probability(lag=1) == 1.0
+    with pytest.raises(ValueError, match="last_lag"):
+        Delay.from_shifted_gamma(first_lag=0, mean=21.8, sd=1, last_lag=1)
+
+
+def test_narrow_gamma_mass_at_and_before_cutoff():
+    # Base R integrate with abs.tol=1e-22 on each side of lag 9, using
+    # (1 - abs(x - 9)) * dgamma(x, (mean/sd)^2, scale=sd^2/mean).
+    # Allow for rounding the day boundary in units of 0.001 days and
+    # for one unit of roundoff when recovering mass from the tail.
+    arguments = {"first_lag": 0, "mean": 10.0046, "sd": 0.001}
+    expected = 4.22008549585e-10
+    delay, _ = Delay.from_shifted_gamma(**arguments, last_lag=11)
+    assert delay.compute_probability(lag=9) == pytest.approx(expected, rel=1e-9, abs=0)
+    _, tail = Delay.from_shifted_gamma(**arguments, last_lag=9)
+    assert 1 - tail == pytest.approx(expected, abs=np.finfo(float).eps)
+
+
+def test_narrow_gamma_conditioned_on_lower_tail():
+    # Same R integration as above at lags 9994 through 9999. Earlier
+    # lags together contribute less than 1e-26. Allow 1e-9 relative for
+    # quadrature and rounding near day 10000, plus roundoff at one.
+    delay, tail = Delay.from_shifted_gamma(
+        first_lag=0, mean=10004.6, sd=1, last_lag=9999
+    )
+    assert 1 - tail == pytest.approx(
+        4.20212353582e-7, rel=1e-9, abs=np.finfo(float).eps
+    )
+    assert delay.compute_probability(lag=9998) == pytest.approx(
+        0.00426043329358, rel=1e-9, abs=0
+    )
+
+
 def test_exponential_masses_near_underflow_stay_nonnegative():
     # The survival functions for shape 1 and shape 2 can underflow on
     # different days. Lag 717 still has about 12 significant digits.
