@@ -152,13 +152,12 @@ zero-risk comparison had exactly zero events.
 
 The slow calibration test uses 100 independent outbreaks per timing,
 with eight given day-0 onsets, complete reporting, and no subsequent
-imports. It uses the delays in the [model guide](model.md). The
-symptom-onset window ends on day 6 so it includes secondary transmission
-and all lags from the initial cohort. The serial-interval window ends
-on day 2, the first day with possible local onsets. The short serial
-window also gives the one-day lag control the same support for the
-observed histories. The tests keep every observed day through the
-cutoff, including zero days after an outbreak dies out.
+imports. Both windows end on day 6, so they include secondary
+transmission and all lags from the initial cohort. For serial-interval
+timing, the window includes onsets at lags 2 and 3 from the initial
+cohort and transmission from later cohorts. The tests keep every
+observed day through the cutoff, including zero days after an outbreak
+dies out. The delays are given in the [model guide](model.md).
 
 The simulation prior is a SciPy lognormal specified on the original
 scale. Its CDF at 1 and 0.2 is checked against 0.5 and 0.025 before
@@ -180,6 +179,11 @@ of the rejecting histograms gives a false-rejection rate of 0.4861%
 per timing and 0.9699% across the two independent timings under exact
 uniform ranks. The sampler approximates exact posterior draws.
 
+Uniform ranks can also result from a fit that conditions on only a
+subset of the observations, or that simply returns the prior. The
+ranks assess calibration and separate likelihood checks verify which
+days are scored.
+
 Check convergence separately for each fit. Require finite R-hat at
 most 1.01, finite bulk and tail effective sample sizes of at least 400
 each, and zero post-warmup divergences. A failed fit fails the test and
@@ -187,37 +191,39 @@ leaves its simulated counts, generating R, seed and available sampler
 evidence in pytest's temporary directory. Failed fits are never
 replaced with new replicates.
 
-For the negative control, use the same serial simulations, prior,
-streams and cutoff. Move the serial interval one day earlier solely
-in the fitting call. The data still have day-1 onsets equal to zero.
-The fitting model now expects onsets on days 1 and 2 from the initial
-cohort, whereas the generating process can contribute only the
-lag-2 mass by the cutoff. Apply the same rank threshold to the
-shifted fits.
+For the one-day negative control, keep the serial timing's prior and
+random streams and simulate only through day 2. Move the serial interval
+one day earlier solely in the fitting call. The simulator gives zero
+day-1 onsets and can contribute only lag-2 mass by the cutoff. The
+short window lets the shifted model fit the same counts, so the lag
+error can be detected by the rank check at the same threshold.
 
 ### Recorded run
 
 Run `pixi run test-slow -s tests/test_parameter_recovery.py` to repeat
 the two checks and print the rank counts and diagnostics. The run on
 2026-12-28 used Python 3.14.11, NumPy 2.5.5, SciPy 1.18.1, PyMC 6.5.1,
-and nutpie 0.16.11.
+and nutpie 0.16.11. Rank counts and diagnostics can differ slightly
+between runs. Use the convergence and rank thresholds above to judge
+the result.
 
 | Fit | Rank counts, 0–4 | Chi-square | p-value | Max R-hat | Min bulk ESS | Min tail ESS | Divergences |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Symptom onset | 25, 21, 15, 20, 19 | 2.6 | 0.626823 | 1.00402 | 1396.62 | 1857.27 | 0 |
-| Serial interval | 15, 24, 21, 23, 17 | 3.0 | 0.557825 | 1.00568 | 1313.19 | 1961.62 | 0 |
-| Serial interval fitted one day early | 4, 5, 10, 10, 71 | 164.1 | 1.92964e-34 | 1.00647 | 1353.95 | 1667.81 | 0 |
+| Serial interval through day 6 | 22, 19, 23, 23, 13 | 3.6 | 0.462837 | 1.00552 | 1352.92 | 1818.79 | 0 |
+| Serial interval through day 2, fitted one day early | 4, 5, 10, 10, 71 | 164.1 | 1.92964e-34 | 1.00647 | 1353.95 | 1667.81 | 0 |
 
 All 200 fits met the convergence criteria. Two symptom-onset outbreaks
-and 13 serial-interval outbreaks had no onsets after day 0. The last
-observed day had zero onsets in 25 symptom-onset outbreaks and 13
+and one serial-interval outbreak had no onsets after day 0. The last
+observed day had zero onsets in 25 symptom-onset outbreaks and 23
 serial-interval outbreaks. The test fitted all of those series through
 the cutoff. All 100 shifted fits also met the convergence criteria.
 The shifted rank test rejected and saved its ranks, generating values,
 counts, and diagnostics in `rank-failure.npz` in pytest's temporary
 directory.
 
-To reproduce the lag shift, copy the test to a temporary file. Add
+To reproduce the lag shift, copy the test to a temporary file and set
+the serial interval's last data day to 2. Add
 `from dataclasses import replace` and change `model=model` in the
 `fit_model` call to
 `model=replace(model, serial_interval=Delay(first_lag=1, pmf_vec=[0.4, 0.6]))`.
@@ -227,3 +233,8 @@ Leave the simulator call unchanged. From the repository root run
 pixi run pytest -c pyproject.toml -o addopts='' --strict-markers -m slow \
     -s /path/to/test_shifted_serial.py -k serial-interval
 ```
+
+To check sensitivity to lag 3, keep the serial cutoff at day 6 and use
+`Delay(first_lag=2, pmf_vec=[0.4, 0.0, 0.6])` in the fitting call.
+Moving the lag-3 mass to lag 4 made the first fit fail the likelihood's
+support check because that series had onsets on day 3.

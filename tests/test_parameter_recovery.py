@@ -46,7 +46,7 @@ RANK_THRESHOLD = 0.005
                 timing="serial_interval",
                 serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
             ),
-            2,
+            6,
             12,
             id="serial-interval",
         ),
