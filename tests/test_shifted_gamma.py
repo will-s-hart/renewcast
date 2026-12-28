@@ -89,16 +89,18 @@ def test_exponential_probabilities_including_small_tail(last_lag):
 @pytest.mark.parametrize("name", ["first_lag", "last_lag"])
 @pytest.mark.parametrize("value", [True, np.bool_(False), 1.0, 1.5])
 def test_shifted_gamma_requires_integer_lags(name, value):
-    arguments = dict(first_lag=0, mean=2, sd=1, last_lag=3)
+    arguments = {"first_lag": 0, "mean": 2, "sd": 1, "last_lag": 3}
     arguments[name] = value
     with pytest.raises(TypeError, match=name):
         Delay.from_shifted_gamma(**arguments)
 
 
 @pytest.mark.parametrize("name", ["mean", "sd"])
-@pytest.mark.parametrize("value", [True, np.bool_(True), "2", 2j, [2]])
+@pytest.mark.parametrize(
+    "value", [True, np.bool_(True), "2", 2j, [2], np.timedelta64(1, "ns")]
+)
 def test_shifted_gamma_requires_real_moments(name, value):
-    arguments = dict(first_lag=0, mean=2, sd=1, last_lag=3)
+    arguments = {"first_lag": 0, "mean": 2, "sd": 1, "last_lag": 3}
     arguments[name] = value
     with pytest.raises(TypeError, match=name):
         Delay.from_shifted_gamma(**arguments)
@@ -120,7 +122,7 @@ def test_shifted_gamma_requires_real_moments(name, value):
     ],
 )
 def test_shifted_gamma_rejects_invalid_parameters(name, value):
-    arguments = dict(first_lag=1, mean=2, sd=1, last_lag=3)
+    arguments = {"first_lag": 1, "mean": 2, "sd": 1, "last_lag": 3}
     arguments[name] = value
     with pytest.raises(ValueError, match=name):
         Delay.from_shifted_gamma(**arguments)
@@ -135,6 +137,30 @@ def test_unrepresentable_gamma_parameters(sd):
 def test_shifted_gamma_rejects_underflow_of_retained_probability():
     with pytest.raises(ValueError, match="last_lag"):
         Delay.from_shifted_gamma(first_lag=0, mean=100, sd=1, last_lag=2)
+
+
+def test_exponential_masses_near_underflow_stay_nonnegative():
+    # The survival functions for shape 1 and shape 2 can underflow on
+    # different days. Lag 717 still has about 12 significant digits.
+    delay, tail = Delay.from_shifted_gamma(first_lag=0, mean=1, sd=1, last_lag=717)
+    expected = exp(-716) * (1 - exp(-1)) ** 2
+    assert delay.compute_probability(lag=717) == pytest.approx(
+        expected, rel=1e-10, abs=0
+    )
+    assert tail == pytest.approx(exp(-717) * (1 - exp(-1)), rel=1e-10, abs=0)
+
+
+def test_small_retained_mass_is_computed_directly():
+    # With a narrow duration, the tail can round to one while both
+    # retained masses are representable. Truncating later must agree.
+    arguments = {"first_lag": 0, "mean": 10, "sd": 1}
+    short, tail = Delay.from_shifted_gamma(**arguments, last_lag=1)
+    full, _ = Delay.from_shifted_gamma(**arguments, last_lag=20)
+    truncated, _ = full.truncate(last_lag=1)
+    assert tail == 1.0
+    assert np.all(short.pmf_vec > 0)
+    # Allow rounding in both normalizations.
+    np.testing.assert_allclose(short.pmf_vec, truncated.pmf_vec, rtol=1e-15, atol=0)
 
 
 @pytest.mark.slow

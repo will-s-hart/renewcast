@@ -37,6 +37,44 @@ truncated, removed_mass = delay.truncate(last_lag=3)
 # and removed_mass is 0.25.
 ```
 
+## From a continuous duration
+
+Use `Delay.from_shifted_gamma` when the duration is a whole number of days
+plus a gamma-distributed time. Give the mean and standard deviation in days
+before discretization or truncation. The mean includes the shift. For a
+serial interval with a one-day shift and a mean of 2.6 days, the gamma
+part has a mean of 1.6 days.
+
+```python
+from renewcast import Delay
+
+serial_interval, removed_mass = Delay.from_shifted_gamma(
+    first_lag=1, mean=2.6, sd=1.5, last_lag=6
+)
+# About 0.0271 of the probability falls after day 6.
+# Among intervals of at most 6 days, about 0.2397 have lag 1.
+```
+
+The first event occurs at a uniformly distributed time within its day,
+independently of the duration. A 30-hour interval starting at 06:00 ends
+on the next day. Starting at 18:00, it ends two calendar days later.
+The [daily probabilities](specs/continuous-delays.md) average over all
+start times.
+
+Choose a nonnegative integer `first_lag`, a greater `mean`, a positive
+`sd` and an integer `last_lag` at least as large as `first_lag`.
+The returned delay conditions on a calendar lag through `last_lag`,
+inclusive. It preserves the relative probabilities of the retained days.
+The cutoff can change the mean and standard deviation. The second result,
+`removed_mass`, gives the original probability of a later lag.
+
+For symptom-onset models, discretize `onset_to_transmission` and
+`incubation_period` separately. Transmission can start at lag zero.
+Incubation must start at lag one or later. For serial-interval models,
+discretize the serial interval once, starting at lag one or later.
+
+## Delay reference
+
 ```{eval-rst}
 .. autoclass:: renewcast.Delay
    :members:
