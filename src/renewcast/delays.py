@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import partial
 from numbers import Real
 from typing import TYPE_CHECKING, overload
 
@@ -140,6 +141,7 @@ class Delay:
         raw_vec, removed_mass = _gamma_masses(
             n_lags=last_lag - first_lag + 1,
             unshifted_mean=unshifted_mean,
+            sd=sd,
             shape=shape,
             scale=scale,
         )
@@ -291,8 +293,14 @@ def _finite_duration(*, value: float, name: str) -> float:
 
 
 def _gamma_masses(
-    *, n_lags: int, unshifted_mean: float, shape: float, scale: float
+    *, n_lags: int, unshifted_mean: float, sd: float, shape: float, scale: float
 ) -> tuple[NDArray[np.float64], float]:
+    # At large shapes even positive lower-tail CDFs can be inaccurate.
+    # At 100 standard deviations from zero we can safely integrate over
+    # a bounded range around the mean, far from the support boundary.
+    if shape >= 10_000:
+        return _narrow_gamma_masses(n_lags=n_lags, unshifted_mean=unshifted_mean, sd=sd)
+
     # Split each interval [j, j+1) between lags j and j+1 using the
     # triangular weights in docs/specs/continuous-delays.md. Multiplying
     # the density by x raises the shape by one and scales it by the mean.
@@ -337,6 +345,56 @@ def _gamma_masses(
     removed_mass = float(next_day_vec[-1] + survival)
     same_day_vec[1:] += next_day_vec[:-1]
     return same_day_vec, removed_mass
+
+
+def _narrow_gamma_masses(
+    *, n_lags: int, unshifted_mean: float, sd: float
+) -> tuple[NDArray[np.float64], float]:
+    # Integrate in standard deviations from the mean so even a peak much
+    # narrower than one day is resolved. For shape >= 10,000 the density
+    # at -40 and +50 is below float64 range and decreases beyond them.
+    ratio = unshifted_mean / sd
+    lower, upper = -40.0, 50.0
+
+    def density(z: float) -> float:
+        # Gamma density relative to its value at the mean. Here z is
+        # the standardized duration and u its fractional deviation.
+        # For small u expand log(1 + u) - u to avoid cancellation.
+        # The omitted terms inside the parentheses are below 2e-16.
+        u = z / ratio
+        if abs(u) < 0.001:
+            exponent = z * z * (-0.5 + u * (1 / 3 + u * (-0.25 + u * (1 / 5 - u / 6))))
+        else:
+            exponent = ratio * ratio * (math.log1p(u) - u)
+        return math.exp(exponent) / (1 + u)
+
+    # A fixed absolute tolerance could swamp a small retained probability.
+    integrate = partial(quad, epsabs=32 * math.ulp(0.0), epsrel=1e-11)
+    total, _ = integrate(density, lower, upper)
+    edge_vec = np.arange(n_lags + 1, dtype=np.float64) - unshifted_mean
+    with np.errstate(over="ignore"):
+        bounds_vec = np.clip(edge_vec / sd, lower, upper)
+
+    # Include an extra lag for the spill from the final interval.
+    masses_vec = np.zeros(n_lags + 1)
+    for index in np.flatnonzero(np.diff(bounds_vec) > 0):
+        start, stop = edge_vec[index : index + 2]
+        left, right = bounds_vec[index : index + 2]
+        same_day, _ = integrate(
+            lambda z, stop=stop: (stop - sd * z) * density(z), left, right
+        )
+        next_day, _ = integrate(
+            lambda z, start=start: (sd * z - start) * density(z), left, right
+        )
+        masses_vec[index] += same_day
+        masses_vec[index + 1] = next_day
+
+    masses_vec /= total
+    retained = float(masses_vec[:-1].sum())
+    if retained < 0.5:
+        return masses_vec[:-1], 1 - retained
+    survival, _ = integrate(density, bounds_vec[-1], upper)
+    return masses_vec[:-1], float(masses_vec[-1] + survival / total)
 
 
 def _gamma_intervals(

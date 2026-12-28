@@ -179,6 +179,14 @@ def test_narrow_gamma_conditioned_on_lower_tail():
     )
 
 
+def test_narrow_gamma_keeps_small_tail_including_last_interval():
+    # Base R integrate of (x - 10014) * dgamma(x, mean^2, scale=1/mean)
+    # over [10014, 10015], plus pgamma at 10015 with lower.tail=FALSE.
+    # Allow the same relative rounding error as in the lower tail.
+    _, tail = Delay.from_shifted_gamma(first_lag=0, mean=10004.6, sd=1, last_lag=10014)
+    assert tail == pytest.approx(2.92223233597e-22, rel=1e-9, abs=0)
+
+
 def test_exponential_masses_near_underflow_stay_nonnegative():
     # The survival functions for shape 1 and shape 2 can underflow on
     # different days. Lag 717 still has about 12 significant digits.
