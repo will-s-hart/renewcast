@@ -147,3 +147,49 @@ is $4\sqrt{p(1-p)/n}$. Here $n$ is the number of matching runs or the
 The largest difference was 1.86 standard errors, for further onsets
 in direct continuations of `[1, 0]` with zero future R. Every
 zero-risk comparison had exactly zero events.
+
+## Recovery of constant R
+
+The slow calibration test uses 100 independent outbreaks per timing,
+with eight given day-0 onsets, complete reporting, and no subsequent
+imports. It uses the delays in the [model guide](model.md). The
+symptom-onset window ends on day 6 so it includes secondary transmission
+and all lags from the initial cohort. The serial-interval window ends
+on day 2, the first day with possible local onsets. The short serial
+window also gives the one-day lag control the same support for the
+observed histories. The tests keep every observed day through the
+cutoff, including zero days after an outbreak dies out.
+
+The simulation prior is a SciPy lognormal specified on the original
+scale. Its CDF at 1 and 0.2 is checked against 0.5 and 0.025 before
+simulation. Each outbreak uses one independently drawn R for all its
+days. The seed for symptom-onset timing is 11 and the seed for
+serial-interval timing is 12. Each timing spawns one seed per replicate,
+then four child streams in order for the prior, simulation, fitting,
+and posterior draw selection.
+
+Each fit uses four chains with 1,000 warmup iterations and 1,000
+retained draws per chain. Select one uniformly chosen draw from each
+chain so the rank does not count autocorrelated iterations from the
+same chain. Use the sampled constant R, which appears on every day in
+the fit, and break any ties uniformly. Each replicate contributes
+one of five ranks. Compare the five bin counts to 20 each using
+Pearson's chi-square test with four degrees of freedom. Reject at
+`p < 0.005` for each timing, for a nominal chance of false rank
+rejection of at most 1% across the two tests. This rate is approximate
+because of the chi-square approximation and the use of MCMC draws.
+
+Check convergence separately for each fit. Require finite R-hat at
+most 1.01, finite bulk and tail effective sample sizes of at least 400
+each, and zero post-warmup divergences. A failed fit fails the test and
+leaves its simulated counts, generating R, seed and available sampler
+evidence in pytest's temporary directory. Failed fits are never
+replaced with new replicates.
+
+For the negative control, use the same serial simulations, prior,
+streams and cutoff. Move the serial interval one day earlier solely
+in the fitting call. The data still have day-1 onsets equal to zero.
+The fitting model now expects onsets on days 1 and 2 from the initial
+cohort, whereas the generating process can contribute only the
+lag-2 mass by the cutoff. Apply the same rank threshold to the
+shifted fits.
