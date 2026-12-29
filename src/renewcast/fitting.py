@@ -329,8 +329,7 @@ def _compile_fitter(
         observations_vec = pt.as_tensor_variable(
             pm.Data("onset_counts_vec", onset_counts_vec)
         )
-        # A matrix product can trigger lazy Numba compilation of BLAS on
-        # the first update when the initial likelihood has only day 0.
+        # Keep the sum over periods independent of BLAS as the series grows.
         expected_onsets_vec = pt.sum(
             pm.Data("weights_mat", weights_mat) * period_reproduction_number_vec,
             axis=1,
@@ -458,7 +457,7 @@ def _diagnose(*, posterior: xr.Dataset, n_divergences: int) -> xr.Dataset:
             f"min tail ESS {min_tail_effective_sample_size:.1f}, "
             f"{n_divergences} divergences). Inspect the chains before using this fit.",
             RuntimeWarning,
-            stacklevel=3,
+            stacklevel=4,
         )
     return xr.Dataset(
         {

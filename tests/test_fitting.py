@@ -1,7 +1,9 @@
 import ctypes
 from dataclasses import replace
+from functools import partial
 from math import factorial, log
 from statistics import NormalDist
+from sys import _getframe
 from time import process_time
 from unittest.mock import patch
 
@@ -25,7 +27,7 @@ from renewcast import (
     PiecewiseReproductionNumber,
     fit_model,
 )
-from renewcast.fitting import _build_model, _diagnose
+from renewcast.fitting import _build_model
 
 PRIOR = LognormalPrior(median=1.0, percentile_2_5=0.2)
 CONSTANT = ConstantReproductionNumber(prior=PRIOR)
@@ -224,14 +226,39 @@ def test_weekly_function_and_trailing_zero():
     )
 
 
-def test_warn_on_disagreeing_chains():
-    draws_mat = default_rng(42).normal(size=(4, 500))
-    draws_mat[0] += 10
-    posterior = xr.Dataset({"parameter": (("chain", "draw"), draws_mat)})
-    with pytest.warns(RuntimeWarning, match="convergence.*R-hat"):
-        diagnostics_ds = _diagnose(posterior=posterior, n_divergences=0)
-    assert diagnostics_ds.max_r_hat > 1.01
-    assert diagnostics_ds.min_bulk_effective_sample_size < 400
+@pytest.mark.parametrize("reuse_compilation", [False, True], ids=["single", "reusable"])
+def test_warn_at_call_site_on_disagreeing_chains(*, reuse_compilation: bool) -> None:
+    draws_mat = default_rng(42).lognormal(size=(4, 500))
+    draws_mat[0] *= 10
+    inference_data = xr.DataTree.from_dict(
+        {
+            "posterior": xr.Dataset(
+                {
+                    "period_reproduction_number": (
+                        ("chain", "draw", "period"),
+                        draws_mat[..., None],
+                    ),
+                }
+            ),
+            "sample_stats": xr.Dataset(
+                {"diverging": (("chain", "draw"), np.zeros_like(draws_mat, dtype=bool))}
+            ),
+        }
+    )
+    if reuse_compilation:
+        fit_series = ModelFitter(model=SERIAL).fit
+    else:
+        fit_series = partial(fit_model, model=SERIAL)
+
+    with patch.object(nutpie, "sample", return_value=inference_data):
+        with pytest.warns(RuntimeWarning, match="convergence.*R-hat") as caught:
+            fit = fit_series(onset_counts_vec=[1, 0, 0], rng=default_rng(42))
+        call_line = _getframe().f_lineno - 1
+    (warning,) = caught
+    assert warning.filename == __file__
+    assert warning.lineno == call_line
+    assert fit.diagnostics_ds.max_r_hat > 1.01
+    assert fit.diagnostics_ds.min_bulk_effective_sample_size < 400
 
 
 @pytest.mark.parametrize("days", [(), (0,), (-1,), (2, 1), (2, 2), (True,), (1.5,)])
