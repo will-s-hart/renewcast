@@ -122,6 +122,37 @@ def test_likelihood_matches_explicit_sums(
     assert actual == pytest.approx((expected, expected), abs=1e-13, rel=0)
 
 
+def test_symptom_onset_likelihood_matches_earlier_model():
+    actual = compute_poisson_log_likelihood(
+        onset_counts_vec=[2, 1, 2, 0],
+        reproduction_number_vec=[2, 0.8, 0.8, 0.8],
+        timing="symptom_onset",
+        onset_to_transmission=Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
+        incubation_period=Delay(first_lag=1, pmf_vec=[0.25, 0.75]),
+    )
+    # docs/validation.md records the source and the float64 roundoff allowance.
+    assert actual == pytest.approx(-3.7107210313156527, abs=1e-14, rel=0)
+
+
+@pytest.mark.parametrize(
+    "serial_interval",
+    [
+        Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
+        Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]),
+    ],
+    ids=["first-lag-2", "padded-first-lag-1"],
+)
+def test_serial_interval_likelihood_matches_earlier_model(serial_interval):
+    actual = compute_poisson_log_likelihood(
+        onset_counts_vec=[2, 0, 2, 1, 0],
+        reproduction_number_vec=[2, 0.8, 0.8, 0.8, 0.8],
+        timing="serial_interval",
+        serial_interval=serial_interval,
+    )
+    # Day 1 has zero onsets and mean zero, so its log probability is zero.
+    assert actual == pytest.approx(-3.8665433803370393, abs=1e-14, rel=0)
+
+
 def test_two_observed_onsets_match_enumeration():
     # Sum the independently split infection counts as in the worked example.
     # The omitted Poisson mass is below 1e-20, so 1e-13 allows for roundoff.
