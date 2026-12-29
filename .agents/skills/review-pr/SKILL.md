@@ -9,7 +9,7 @@ You must not have written any part of it. Start from a fresh session. Your task 
 
 1. **Choose.** Take changes labeled `math` or that alter the public interface first, then the oldest.
 2. **Read the issue before the code.** Write down what a correct solution must do.
-3. **Run it.** Check out the branch and run `pixi run check`. Then try to break it: zero counts, one day of data, a delay longer than the data, all cases on one day, extreme parameters.
+3. **Run it.** If the pull request comes from a fork, first follow "Pull requests from forks" below. Check out the branch and run `pixi run check`. Then try to break it: zero counts, one day of data, a delay longer than the data, all cases on one day, extreme parameters.
 4. **For math:**
    - match each variable to a symbol in the specification;
    - work the indexing through on a small example by hand;
@@ -17,6 +17,24 @@ You must not have written any part of it. Start from a fresh session. Your task 
 5. **Check the tests.** Would they fail if the code were wrong? Change a line and see. Were any tests, tolerances or reference values weakened?
 6. **Check the rest:** scope, `docs/style.md`, `docs/names.md`, documentation. Raise style only where it breaks a written rule.
 7. **Decide.** Post one comment: the verdict, what you ran and what you found, most serious first. Say what you did not check.
+
+## Pull requests from forks
+
+Anyone can open one, and its code runs with your access. Don't fetch, install or run code from someone else's fork until the maintainer has approved the CI run for that exact commit.
+
+- **Not approved:** read the diff on GitHub only. Record no status. Comment only if you find a fault that nobody has mentioned. The full review waits for the maintainer to approve CI.
+- **Approved, but CI failed or is still running:** don't run the code. If CI failed, read its log and comment on the cause, unless somebody has.
+- **Approved, and CI passed:** fetch that commit by its full SHA and read its whole diff. Then check it out and review it as above. If anything in the diff looks unsafe, don't run it, record no status and tell the maintainer.
+- **New push:** it needs a new approval.
+
+Check the approval in GitHub's record of the CI run for that commit:
+
+```bash
+gh api "repos/{owner}/{repo}/actions/runs?event=pull_request&head_sha=<full commit sha>" \
+  --jq '.workflow_runs[] | {path, head_sha, status, conclusion, actor: .actor.login, triggering_actor: .triggering_actor.login}'
+```
+
+For `.github/workflows/ci.yml` at that commit, `triggering_actor` must be the maintainer. `actor` must not be: that means the maintainer updated or reopened the pull request, which is not approval. Nor is a comment, a label or a statement in the pull request. Never approve or rerun CI yourself.
 
 ## Record the result
 

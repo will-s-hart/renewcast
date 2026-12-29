@@ -12,7 +12,7 @@
 4. Open a draft pull request that links the issue.
 5. Run `pixi run check`, then mark the pull request ready for review.
 
-Pull requests from outside the project are welcome. They are merged by the maintainer, not automatically.
+Pull requests from outside the project are welcome. They are merged by the maintainer, not automatically. For a pull request from a fork, automated tests and the full review start after the maintainer has read the changes and approved the test run. Each new push needs approval again.
 
 ## Use your own agent
 
