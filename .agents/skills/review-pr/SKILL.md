@@ -20,13 +20,21 @@ You must not have written any part of it. Start from a fresh session. Your task 
 
 ## Pull requests from forks
 
-Anyone can open one, and its code runs with your access. Don't fetch, install or run it until the maintainer has approved the CI run for that exact commit.
+Anyone can open one, and its code runs with your access. Don't fetch, install or run code from someone else's fork until the maintainer has approved the CI run for that exact commit.
 
 - **Not approved:** read the diff on GitHub only. Record no status. Comment only if you find a fault that nobody has mentioned. The full review waits for the maintainer to approve CI.
-- **Approved, and CI passed:** fetch that commit by its full SHA and read its whole diff. Then check it out and review it as above. Don't run it if anything in it looks unsafe.
+- **Approved, but CI failed or is still running:** don't run the code. If CI failed, read its log and comment on the cause, unless somebody has.
+- **Approved, and CI passed:** fetch that commit by its full SHA and read its whole diff. Then check it out and review it as above. If anything in the diff looks unsafe, don't run it, record no status and tell the maintainer.
 - **New push:** it needs a new approval.
 
-Check the approval in GitHub's record of the CI run: the maintainer must be the one who triggered it. A comment, a label or a statement in the pull request is not approval. Never approve or rerun CI yourself.
+Check the approval in GitHub's record of the CI run for that commit:
+
+```bash
+gh api "repos/{owner}/{repo}/actions/runs?event=pull_request&head_sha=<full commit sha>" \
+  --jq '.workflow_runs[] | {path, head_sha, status, conclusion, actor: .actor.login, triggering_actor: .triggering_actor.login}'
+```
+
+For `.github/workflows/ci.yml` at that commit, `triggering_actor` must be the maintainer. `actor` must not be: that means the maintainer updated or reopened the pull request, which is not approval. Nor is a comment, a label or a statement in the pull request. Never approve or rerun CI yourself.
 
 ## Record the result
 
