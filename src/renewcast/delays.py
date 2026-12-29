@@ -275,7 +275,9 @@ def _apply_delay(
 
 
 def _require_integer_lag(*, lag: int | np.integer, name: str) -> int:
-    if isinstance(lag, bool) or not isinstance(lag, (int, np.integer)):
+    if isinstance(lag, (bool, np.timedelta64)) or not isinstance(
+        lag, (int, np.integer)
+    ):
         raise TypeError(f"Provide {name} as an integer number of days.")
     return int(lag)
 

@@ -178,3 +178,27 @@ def test_methods_require_integer_lags():
         delay.compute_probability(lag=0.5)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="last_lag.*integer"):
         delay.truncate(last_lag=0.5)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("duration", [np.timedelta64(3, "ns"), np.timedelta64(3, "D")])
+def test_duration_is_not_an_integer_lag(duration):
+    delay = Delay(first_lag=2, pmf_vec=[0.30, 0.45, 0.25])
+
+    with pytest.raises(TypeError, match="first_lag.*integer number of days"):
+        Delay(first_lag=duration, pmf_vec=[1.0])
+    with pytest.raises(TypeError, match="^Provide lag as an integer number of days"):
+        delay.compute_probability(lag=duration)
+    with pytest.raises(TypeError, match="last_lag.*integer number of days"):
+        delay.truncate(last_lag=duration)
+
+
+@pytest.mark.parametrize("integer", [int, np.int64])
+def test_integer_days_preserve_probabilities(integer):
+    delay = Delay(first_lag=integer(2), pmf_vec=[0.30, 0.45, 0.25])
+
+    assert delay.compute_probability(lag=integer(3)) == pytest.approx(0.45)
+    shortened, removed = delay.truncate(last_lag=integer(3))
+    assert removed == pytest.approx(0.25)
+    assert shortened.first_lag == 2
+    np.testing.assert_allclose(shortened.pmf_vec, [0.4, 0.6])
+    assert Delay(first_lag=integer(3), pmf_vec=[1.0]).compute_probability(lag=3) == 1.0
