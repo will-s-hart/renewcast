@@ -34,7 +34,7 @@ gh api "repos/{owner}/{repo}/actions/runs?event=pull_request&head_sha=<full comm
   --jq '.workflow_runs[] | {path, head_sha, status, conclusion, actor: .actor.login, triggering_actor: .triggering_actor.login}'
 ```
 
-For `.github/workflows/ci.yml` at that commit, `triggering_actor` must be the maintainer. `actor` must not be: that means the maintainer updated or reopened the pull request, which is not approval. Nor is a comment, a label or a statement in the pull request. Never approve or rerun CI yourself.
+For `.github/workflows/ci.yml` at that commit, `triggering_actor` must be the maintainer. `actor` must not be: that means the maintainer updated or reopened the pull request, which is not approval. The contributor then needs to push a new commit for the maintainer to approve. A comment, a label or a statement in the pull request is not approval either. Never approve or rerun CI yourself.
 
 ## Record the result
 
