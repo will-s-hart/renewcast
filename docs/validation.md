@@ -116,6 +116,104 @@ for the two histories with two onsets on day 2, to 0.164013014 and
 0.159425447 for symptom-onset and serial-interval timing, respectively.
 Both simulation comparisons failed with the term omitted.
 
+### Comparison with the earlier implementation
+
+Both implementations condition on the day-0 onsets under complete reporting,
+with R = 2 on day 0 and R = 0.8 on every later observed day. The earlier
+builders set `reporting_prob=1` and `switch_day=1`.
+[`poisson_so`](https://github.com/will-s-hart/end-outbreak-het-symptoms/blob/65a846acb6ecddfeccd634d3373e9f248ed66c71/src/endoutbreakhet/inference.py#L298-L326),
+[`poisson`](https://github.com/will-s-hart/end-outbreak-het-symptoms/blob/65a846acb6ecddfeccd634d3373e9f248ed66c71/src/endoutbreakhet/inference.py#L177-L201).
+
+- Symptom-onset counts are `[2, 1, 2, 0]`, with the standard
+  symptom-onset delays above. The means on days 1–3 are 0.5, 1.8 and
+  1.2. The independent sum is
+  `(log(0.5) - 0.5) + (2*log(1.8) - 1.8 - log(2)) - 1.2`.
+- Serial-interval counts are `[2, 0, 2, 1, 0]`. The earlier builder
+  requires the padded lag-1 representation above. Renewcast gives the
+  same result with either representation. The means on days 1–4 are
+  0, 0.64, 0.96 and 0.64. Day 1 has a structural zero and contributes
+  exactly zero log probability. The earlier builder retains days 2–4.
+  The independent sum is
+  `0 + (2*log(0.64) - 0.64 - log(2)) + (log(0.96) - 0.96) - 0.64`.
+
+The `log(2)` terms are the log factorials for the days with two onsets.
+The final terms are the log probabilities of the last observed zeros.
+
+| Timing | Earlier observed log likelihood | Renewcast | Independent sum |
+|---|---:|---:|---:|
+| Symptom onset | -3.7107210313156527 | -3.7107210313156527 | -3.7107210313156527 |
+| Serial interval | -3.8665433803370393 | -3.8665433803370393 | -3.8665433803370397 |
+
+Dropping the last observation gives -2.5107210313156525 for symptom-onset
+timing and -3.226543380337039 for serial-interval timing in both
+implementations. Both comparisons fail at the offline test's absolute
+tolerance of `1e-14` log units. The tolerance allows about 22
+double-precision spacings at these totals for rounding in the means,
+log probabilities and short sums.
+
+Run the following from a scratch directory. On Linux the earlier
+checkout's lock selected Python 3.13.16, NumPy 2.5.3, PyMC 6.3.1,
+PyTensor 3.3.3 and SciPy 1.18.1. The renewcast lock selected Python
+3.14.11, NumPy 2.5.5 and SciPy 1.18.1 for the numeric likelihood.
+
+```bash
+git clone https://github.com/will-s-hart/end-outbreak-het-symptoms.git
+cd end-outbreak-het-symptoms
+git switch --detach 65a846acb6ecddfeccd634d3373e9f248ed66c71
+PYTENSOR_FLAGS=floatX=float64 pixi run --locked python - <<'PYTHON'
+from platform import python_version
+
+import numpy as np
+import pymc
+import pytensor
+import scipy
+
+from endoutbreakhet.inference import _build_pymc_model
+from endoutbreakhet.utils import DelayDistribution
+
+print(
+    python_version(), np.__version__, pymc.__version__, pytensor.__version__,
+    scipy.__version__,
+)
+priors = {
+    "rep_no_before": {"dist": "fixed", "value": np.float64(2)},
+    "rep_no_after": {"dist": "fixed", "value": np.float64(0.8)},
+}
+scenarios = [
+    (
+        "poisson_so",
+        [2, 1, 2, 0],
+        {"tost": (0, [0.5, 0.5]), "inc_period": (1, [0.25, 0.75])},
+    ),
+    ("poisson", [2, 0, 2, 1, 0], {"serial_interval": (1, [0, 0.4, 0.6])}),
+]
+for model_name, counts, delays in scenarios:
+    for history in (counts, counts[:-1]):
+        model = _build_pymc_model(
+            model_name=model_name,
+            reported_incidence_vec=np.array(history),
+            switch_day=1,
+            delay_distributions={
+                name: DelayDistribution(first_lag=lag, prob=np.array(masses))
+                for name, (lag, masses) in delays.items()
+            },
+            priors=priors,
+            reporting_prob=1,
+        )
+        observed_logp = model.compile_logp(vars=[model["likelihood"]])
+        print(
+            model_name, history, tuple(map(int, model.coords["likelihood_day"])),
+            observed_logp(model.initial_point()).item(),
+        )
+PYTHON
+```
+
+From the renewcast checkout, run the offline comparison.
+
+```bash
+pixi run --locked pytest --no-cov tests/test_likelihood.py -k matches_earlier_model
+```
+
 ## Poisson risks
 
 The [independent simulation check](specs/poisson.md#independent-simulation)
