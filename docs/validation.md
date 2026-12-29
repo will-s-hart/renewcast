@@ -217,28 +217,39 @@ pixi run --locked pytest --no-cov tests/test_likelihood.py -k matches_earlier_mo
 ## Poisson risks
 
 The [independent simulation check](specs/poisson.md#independent-simulation)
-in `tests/test_risk.py` passed in its first run recorded here. Each of the
-13 scenarios uses seed 42 and simulates 100,000 outbreaks from day 0
-and 100,000 direct continuations. The day-0 comparison uses only runs
-that match every observed count. Both methods count events after the
-last observed day. Each pair reports onsets first and infections second.
-The last two columns count runs with at least one event of each kind.
+in `tests/test_risk.py` passed in its first run recorded here. Each history
+gives the onset counts and daily R from day 0 through the last observed
+day $T$. Future R starts on day $T+1$.
 
-| Timing | Observed onsets | Future R | Calculated risks | Matching runs | Events in matching runs | Events in direct continuations |
-|---|---|---|---|---:|---|---|
-| Symptom onset | 1 | 0.8, 0.8, 0.8 | 0.753403036 / 0.613518407 | 100,000 | 75,290 / 61,100 | 75,349 / 61,273 |
-| Symptom onset | 1, 1 | 0.4, 1.2, 0 | 0.826226057 / 0.629851315 | 19,495 | 16,059 / 12,229 | 82,614 / 62,879 |
-| Symptom onset | 1, 1 | 0.4, 1.2, 2 | 0.826226057 / 0.699407446 | 19,495 | 16,059 / 13,607 | 82,563 / 69,936 |
-| Symptom onset | 1, 0 | 0, 0, 0 | 0.550671036 / 0 | 86,067 | 47,294 / 0 | 54,774 / 0 |
-| Symptom onset | 1, 0, 1 | 1.2, 1.2, 1.2 | 0.683363231 / 0.626315411 | 25,968 | 17,649 / 16,149 | 68,222 / 62,648 |
-| Symptom onset | 1, 0, 0 | 0.3, 1, 1.5 | 0.312710721 / 0.164088752 | 65,376 | 20,357 / 10,657 | 31,231 / 16,484 |
-| Symptom onset | 1, 0, 0, 0 | 1, 1, 1 | 0 / 0 | 44,967 | 0 / 0 | 0 / 0 |
-| Symptom onset, later lags | 1, 0, 0 | 0.7, 0.7, 0.7, 0.7, 2 | 0.632120559 / 0.443723635 | 100,000 | 62,978 / 44,283 | 63,091 / 44,290 |
-| Symptom onset, later lags | 1, 0, 0, 1 | 0.5, 0.5, 0.5, 0.5, 0.5 | 0.822715590 / 0.626174919 | 20,523 | 16,912 / 12,869 | 82,144 / 62,636 |
-| Serial interval | 2 | 1.5, 0.2, 0.5 | 0.532333573 / 0.532333573 | 100,000 | 52,963 / 52,963 | 53,283 / 53,283 |
-| Serial interval | 1, 0 | 0.8, 0.8, 0.8 | 0.550671036 / 0.550671036 | 100,000 | 54,899 / 54,899 | 54,957 / 54,957 |
-| Serial interval | 1, 0, 1 | 0.5, 0.2, 1 | 0.624688901 / 0.624688901 | 32,853 | 20,526 / 20,526 | 62,593 / 62,593 |
-| Serial interval | 1, 0, 0 | 1.2, 1.2, 1.2 | 0.513247744 / 0.513247744 | 75,628 | 38,804 / 38,804 | 51,082 / 51,082 |
+The [delay settings above](#poisson-onset-likelihood) also apply here.
+Symptom-onset rows use the standard delays unless marked “later lags.”
+Serial-interval rows use the representation starting at lag 2.
+
+For each scenario, start a fresh NumPy generator with `default_rng(42)`.
+Use `simulate_outbreak` for 100,000 outbreaks from the given day-0 count
+and the concatenated historical and future R paths. Keep the runs whose
+onset counts match every observed day, including zeros, and count events
+from day $T+1$ onward. Using the same generator, call
+`simulate_continuation` for 100,000 runs with the full observed counts
+and the two R paths supplied separately. Its output starts on day $T+1$.
+Each pair reports onsets first and infections second. The last two
+columns count runs with at least one event of each kind.
+
+| Timing | Observed onsets | R through $T$ | Future R | Calculated risks | Matching runs | Events in matching runs | Events in direct continuations |
+|---|---|---|---|---|---:|---|---|
+| Symptom onset | 1 | 2 | 0.8, 0.8, 0.8 | 0.753403036 / 0.613518407 | 100,000 | 75,290 / 61,100 | 75,349 / 61,273 |
+| Symptom onset | 1, 1 | 2, 0.8 | 0.4, 1.2, 0 | 0.826226057 / 0.629851315 | 19,495 | 16,059 / 12,229 | 82,614 / 62,879 |
+| Symptom onset | 1, 1 | 2, 0.8 | 0.4, 1.2, 2 | 0.826226057 / 0.699407446 | 19,495 | 16,059 / 13,607 | 82,563 / 69,936 |
+| Symptom onset | 1, 0 | 1.2, 0.7 | 0, 0, 0 | 0.550671036 / 0 | 86,067 | 47,294 / 0 | 54,774 / 0 |
+| Symptom onset | 1, 0, 1 | 1, 0.8, 0.5 | 1.2, 1.2, 1.2 | 0.683363231 / 0.626315411 | 25,968 | 17,649 / 16,149 | 68,222 / 62,648 |
+| Symptom onset | 1, 0, 0 | 0.6, 1, 1 | 0.3, 1, 1.5 | 0.312710721 / 0.164088752 | 65,376 | 20,357 / 10,657 | 31,231 / 16,484 |
+| Symptom onset | 1, 0, 0, 0 | 0.8, 0.8, 0.8, 0.8 | 1, 1, 1 | 0 / 0 | 44,967 | 0 / 0 | 0 / 0 |
+| Symptom onset, later lags | 1, 0, 0 | 1, 1, 1 | 0.7, 0.7, 0.7, 0.7, 2 | 0.632120559 / 0.443723635 | 100,000 | 62,978 / 44,283 | 63,091 / 44,290 |
+| Symptom onset, later lags | 1, 0, 0, 1 | 1.5, 1.5, 1.5, 1.5 | 0.5, 0.5, 0.5, 0.5, 0.5 | 0.822715590 / 0.626174919 | 20,523 | 16,912 / 12,869 | 82,144 / 62,636 |
+| Serial interval | 2 | 1 | 1.5, 0.2, 0.5 | 0.532333573 / 0.532333573 | 100,000 | 52,963 / 52,963 | 53,283 / 53,283 |
+| Serial interval | 1, 0 | 1, 1 | 0.8, 0.8, 0.8 | 0.550671036 / 0.550671036 | 100,000 | 54,899 / 54,899 | 54,957 / 54,957 |
+| Serial interval | 1, 0, 1 | 1, 1, 1.5 | 0.5, 0.2, 1 | 0.624688901 / 0.624688901 | 32,853 | 20,526 / 20,526 | 62,593 / 62,593 |
+| Serial interval | 1, 0, 0 | 0.7, 0.7, 0.7 | 1.2, 1.2, 1.2 | 0.513247744 / 0.513247744 | 75,628 | 38,804 / 38,804 | 51,082 / 51,082 |
 
 For each calculated risk $p$, the tolerance on the simulated proportion
 is $4\sqrt{p(1-p)/n}$. Here $n$ is the number of matching runs or the
