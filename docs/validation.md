@@ -1,8 +1,9 @@
 # Validation
 
-On 2026-12-27, `pixi run check` and `pixi run test-slow` passed on
-[`16d95b8`](https://github.com/will-s-hart/renewcast/commit/16d95b82b1a9a3c246a287098c27c700108bb30c).
-All 19 slow test cases passed, including the six simulation test cases below.
+On 2026-12-29, `pixi run check` and `pixi run test-slow` passed on
+[`23872c5`](https://github.com/will-s-hart/renewcast/commit/23872c57c35b5cdf924794d5dc30c88206ab4f93).
+The standard suite passed 350 tests with 100% line coverage, and all 36
+slow test cases passed.
 
 ## Poisson simulation
 
@@ -238,3 +239,23 @@ To check sensitivity to lag 3, keep the serial cutoff at day 6 and use
 `Delay(first_lag=2, pmf_vec=[0.4, 0.0, 0.6])` in the fitting call.
 Moving the lag-3 mass to lag 4 made the first fit fail the likelihood's
 support check because that series had onsets on day 3.
+
+## Shifted-gamma calendar-day delays
+
+The check in `tests/test_shifted_gamma.py` passed in its first run
+recorded here. With NumPy 2.5.5 and `default_rng(42)`, it draws two million
+uniform start times followed by two million gamma durations per worked
+example. It compares simulated frequencies with the uncut lag
+probabilities, the probabilities conditional on the cutoff, and the
+removed probability.
+[Simulation protocol](specs/continuous-delays.md#independent-integration-and-simulation)
+[Worked examples](specs/continuous-delays.md#checks-for-implementation)
+
+All 42 comparisons passed within four binomial standard errors,
+$4\sqrt{p(1-p)/n}$. Here $p$ is the calculated probability and $n$ is the
+total number of draws, or the number retained for a conditional
+probability. The largest difference was 2.94243 standard errors for
+the removed probability with first lag 1, mean 2.6, standard deviation
+1.5, and last lag 6.
+
+Run `pixi run test-slow tests/test_shifted_gamma.py` to repeat the check.
