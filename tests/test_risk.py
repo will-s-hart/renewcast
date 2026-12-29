@@ -1,6 +1,7 @@
 import math
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -288,6 +289,25 @@ def test_reject_overflow_in_onset_means(
     )
     with pytest.raises(OverflowError, match="fitted R"):
         compute_risk(fit=fit, future_reproduction_number=future_reproduction_number)
+
+
+@pytest.mark.parametrize("compute_risk", RISKS)
+def test_reject_overflow_when_onset_means_are_nan(
+    compute_risk: Callable[..., xr.DataArray],
+) -> None:
+    # Each infection mean is 2 * 1e308, which overflows. On days 1 through 5,
+    # at least one infinite mean has a zero incubation weight, so each sum is NaN.
+    fit = _fit(
+        onset_counts_vec=[2, 2, 2],
+        reproduction_number_vec=[1e308, 1e308, 1e308],
+        model={
+            "timing": "symptom_onset",
+            "onset_to_transmission": Delay(first_lag=0, pmf_vec=[1]),
+            "incubation_period": Delay(first_lag=1, pmf_vec=[0, 1, 0]),
+        },
+    )
+    with pytest.raises(OverflowError, match="Expected onsets overflowed"):
+        compute_risk(fit=fit, future_reproduction_number=1)
 
 
 @pytest.mark.parametrize("compute_risk", RISKS)
