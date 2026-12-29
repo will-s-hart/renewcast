@@ -135,6 +135,34 @@ Supply strictly increasing change days from day 1 through the last
 observed day. The sampled values are available by `period` in
 `piecewise_fit.posterior["period_reproduction_number"]`.
 
+### Refit as each day arrives
+
+Create one `ModelFitter` for a constant or piecewise R model. Pass the
+**full series from day 0** to each call, including any new days with zero
+onsets. Here the observed zero on day 3 adds information because an onset
+on day 0 can cause one three days later.
+
+```python
+from renewcast import ModelFitter
+
+rng = default_rng(42)
+fitter = ModelFitter(model=serial_interval_model)
+through_day_2 = fitter.fit(onset_counts_vec=[1, 0, 0], rng=rng)
+through_day_3 = fitter.fit(onset_counts_vec=[1, 0, 0, 0], rng=rng)
+```
+
+The first call compiles the model. Later calls reuse the compiled functions,
+update the observed counts and their contributions to expected onsets, and
+start fresh chains with the same settings and diagnostics as `fit_model`.
+Each result keeps its own observations and daily R draws. For example,
+`through_day_2.posterior["reproduction_number"]` still ends on day 2.
+
+For piecewise R, every change day must be in the first series and each
+update. A change on day 7 puts day 7 in the new period, so start with at
+least eight counts. Create a new fitter if you change the timing, delays,
+priors or period definitions. Use `fit_model` for a custom R function or
+a single fit. Each `fit_model` call compiles a fresh model.
+
 ### Fit a custom weekly pattern
 
 The function runs inside the PyMC model and supplies its own priors.

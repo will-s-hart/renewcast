@@ -97,6 +97,7 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 | First day of each new period after day 0 | `change_days_vec` |
 | Independent prior for each period in order | `priors` |
 | Reproduction number in one period | `period_reproduction_number` |
+| Reusable fitter for a fixed model (`ModelFitter`) | `fitter` |
 | Model, observations and inference results together | `fit` |
 | ArviZ results of sampling | `inference_data` |
 | Summary of convergence checks | `diagnostics_ds` |

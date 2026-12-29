@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 from functools import cache
 from statistics import NormalDist
 from typing import TYPE_CHECKING
@@ -12,12 +13,15 @@ import xarray as xr
 from numpy.typing import ArrayLike, NDArray
 
 from renewcast.likelihood import (
+    _build_onset_log_likelihood,
     _check_onset_support,
+    _onset_weights,
     _validate_onset_counts,
     build_poisson_log_likelihood,
 )
 from renewcast.model import (
     ConstantReproductionNumber,
+    LognormalPrior,
     Model,
     PiecewiseReproductionNumber,
 )
@@ -25,6 +29,8 @@ from renewcast.results import Fit, _require_consecutive_days
 
 if TYPE_CHECKING:
     import pymc as pm
+    from nutpie.compile_pymc import CompiledPyMCModel
+    from nutpie.sample import CompiledModel
     from pytensor.tensor import TensorVariable
 
 
@@ -60,18 +66,122 @@ def fit_model(
     """
     if not isinstance(model, Model):
         raise TypeError("Supply a Model for model.")
+    counts_vec = _fit_counts(onset_counts_vec=onset_counts_vec, rng=rng)
+
+    import nutpie
+
+    graph = _build_model(model=model, onset_counts_vec=counts_vec)
+    compiled = nutpie.compile_pymc_model(graph)
+    return _fit_result(
+        model=model,
+        counts_vec=counts_vec,
+        inference_data=_sample(compiled=compiled, rng=rng),
+        parameters=[variable.name for variable in graph.free_RVs],
+    )
+
+
+class ModelFitter:
+    """Reuse a compiled Poisson model across complete series of daily onsets.
+
+    Parameters
+    ----------
+    model : Model
+        Fixed delays and constant or piecewise R. All change days must
+        fall within every series. Use fit_model for custom R functions.
+    """
+
+    def __init__(self, *, model: Model) -> None:
+        """Keep the model fixed and defer compilation until the first fit."""
+        if not isinstance(model, Model):
+            raise TypeError("Supply a Model for model.")
+        if callable(model.reproduction_number_model):
+            raise TypeError("Use fit_model for a custom reproduction number model.")
+        self._change_days_vec, self._priors = _periods(
+            description=model.reproduction_number_model
+        )
+        self._model = model
+        self._compiled: CompiledPyMCModel | None = None
+
+    def fit(self, *, onset_counts_vec: ArrayLike, rng: np.random.Generator) -> Fit:
+        """Fit the full history, conditioning on the given day-0 onsets.
+
+        Parameters
+        ----------
+        onset_counts_vec : array-like
+            Nonnegative integer counts for consecutive days starting at
+            day 0, including all observed zeros.
+        rng : numpy.random.Generator
+            Supplies a seed for four new chains with 1,000 warmup iterations
+            and 1,000 retained draws each.
+
+        Returns
+        -------
+        Fit
+            New observations, diagnostics and draws with daily R indexed by
+            (chain, draw, group, day). Earlier results are unchanged.
+
+        Warns
+        -----
+        RuntimeWarning
+            If convergence checks fail or there are divergences after warmup.
+        """
+        counts_vec = _fit_counts(onset_counts_vec=onset_counts_vec, rng=rng)
+        n_days = counts_vec.size
+        period_vec = _period_indices(
+            change_days_vec=self._change_days_vec, n_days=n_days
+        )
+        _check_onset_support(
+            model=self._model,
+            onset_counts_vec=counts_vec,
+            possible_transmission_vec=np.ones(n_days, dtype=bool),
+        )
+        weights_mat = _onset_weights(
+            model=self._model, onset_counts_vec=counts_vec, period_vec=period_vec
+        )
+        if self._compiled is None:
+            compiled = _compile_fitter(
+                priors=self._priors,
+                onset_counts_vec=counts_vec,
+                weights_mat=weights_mat,
+            )
+            self._compiled = compiled
+        else:
+            compiled = self._compiled.with_data(
+                onset_counts_vec=counts_vec, weights_mat=weights_mat
+            )
+
+        inference_data = _sample(compiled=compiled, rng=rng)
+        # nutpie fixes the expansion output shape at compilation. Expand the
+        # sampled periods to this fit's days only after sampling.
+        periods_da = inference_data.posterior["period_reproduction_number"]
+        inference_data.posterior["reproduction_number"] = xr.DataArray(
+            periods_da.values[:, :, None, period_vec],
+            dims=("chain", "draw", "group", "day"),
+            coords={"group": [0], "day": np.arange(n_days)},
+        )
+        return _fit_result(
+            model=self._model,
+            counts_vec=counts_vec,
+            inference_data=inference_data,
+            parameters=["period_reproduction_number"],
+        )
+
+
+def _fit_counts(
+    *, onset_counts_vec: ArrayLike, rng: np.random.Generator
+) -> NDArray[np.float64]:
     if not isinstance(rng, np.random.Generator):
         raise TypeError("Supply a numpy.random.Generator for rng.")
     if isinstance(onset_counts_vec, xr.DataArray) and "day" in onset_counts_vec.dims:
         _require_consecutive_days(
             array_da=onset_counts_vec, first_day=0, name="onset_counts_vec"
         )
-    counts_vec = _validate_onset_counts(onset_counts_vec=onset_counts_vec)
+    return _validate_onset_counts(onset_counts_vec=onset_counts_vec)
 
+
+def _sample(*, compiled: CompiledModel, rng: np.random.Generator) -> xr.DataTree:
     import nutpie
 
-    graph = _build_model(model=model, onset_counts_vec=counts_vec)
-    compiled = nutpie.compile_pymc_model(graph)
     inference_data = nutpie.sample(
         compiled,
         seed=int(rng.integers(2**32)),
@@ -83,7 +193,16 @@ def fit_model(
         save_warmup=False,
     )
     assert isinstance(inference_data, xr.DataTree)
-    parameters = [variable.name for variable in graph.free_RVs]
+    return inference_data
+
+
+def _fit_result(
+    *,
+    model: Model,
+    counts_vec: NDArray[np.float64],
+    inference_data: xr.DataTree,
+    parameters: list[str],
+) -> Fit:
     diagnostics_ds = _diagnose(
         posterior=inference_data.posterior.to_dataset()[parameters],
         n_divergences=int(inference_data.sample_stats["diverging"].sum()),
@@ -139,15 +258,7 @@ def _build_reproduction_number(
     import pytensor.tensor as pt
 
     description = model.reproduction_number_model
-    if isinstance(description, ConstantReproductionNumber):
-        priors = (description.prior,)
-        change_days_vec = ()
-    elif isinstance(description, PiecewiseReproductionNumber):
-        priors = description.priors
-        change_days_vec = description.change_days_vec
-        if change_days_vec[-1] >= n_days:
-            raise ValueError("Set every change day within the observed days.")
-    else:
+    if callable(description):
         daily_by_group = description(n_groups=1, n_days=n_days)
         if (
             not isinstance(daily_by_group, pt.TensorVariable)
@@ -167,17 +278,73 @@ def _build_reproduction_number(
         pm.Potential("valid_reproduction_number", pt.where(valid, 0.0, -np.inf))
         return daily_by_group
 
+    change_days_vec, priors = _periods(description=description)
+    period_vec = _period_indices(change_days_vec=change_days_vec, n_days=n_days)
+    return _build_periods(graph=graph, priors=priors)[period_vec][None, :]
+
+
+def _periods(
+    *, description: ConstantReproductionNumber | PiecewiseReproductionNumber
+) -> tuple[Sequence[int], Sequence[LognormalPrior]]:
+    if isinstance(description, ConstantReproductionNumber):
+        return (), (description.prior,)
+    return description.change_days_vec, description.priors
+
+
+def _period_indices(*, change_days_vec: Sequence[int], n_days: int) -> NDArray[np.intp]:
+    if change_days_vec and change_days_vec[-1] >= n_days:
+        raise ValueError("Set every change day within the observed days.")
+    return np.searchsorted(change_days_vec, np.arange(n_days), side="right")
+
+
+def _build_periods(
+    *, graph: pm.Model, priors: Sequence[LognormalPrior]
+) -> TensorVariable:
+    import pymc as pm
+
     # On the log scale the median is the normal mean. The distance to
     # the lower quantile fixes the standard deviation.
     log_median_vec = np.log([prior.median for prior in priors])
     log_lower_vec = np.log([prior.percentile_2_5 for prior in priors])
     log_sd_vec = (log_lower_vec - log_median_vec) / NormalDist().inv_cdf(0.025)
     graph.add_coord("period", np.arange(len(priors)))
-    period_reproduction_number_vec = pm.LogNormal(
+    return pm.LogNormal(
         "period_reproduction_number", mu=log_median_vec, sigma=log_sd_vec, dims="period"
     )
-    period_vec = np.searchsorted(change_days_vec, np.arange(n_days), side="right")
-    return period_reproduction_number_vec[period_vec][None, :]
+
+
+def _compile_fitter(
+    *,
+    priors: Sequence[LognormalPrior],
+    onset_counts_vec: NDArray[np.float64],
+    weights_mat: NDArray[np.float64],
+) -> CompiledPyMCModel:
+    import nutpie
+    import pymc as pm
+    import pytensor.tensor as pt
+    from nutpie.compile_pymc import CompiledPyMCModel
+
+    with pm.Model() as graph:
+        period_reproduction_number_vec = _build_periods(graph=graph, priors=priors)
+        observations_vec = pt.as_tensor_variable(
+            pm.Data("onset_counts_vec", onset_counts_vec)
+        )
+        # A matrix product can trigger lazy Numba compilation of BLAS on
+        # the first update when the initial likelihood has only day 0.
+        expected_onsets_vec = pt.sum(
+            pm.Data("weights_mat", weights_mat) * period_reproduction_number_vec,
+            axis=1,
+        )
+        pm.Potential(
+            "onset_log_likelihood",
+            _build_onset_log_likelihood(
+                onset_counts_vec=observations_vec,
+                expected_onsets_vec=expected_onsets_vec,
+            ),
+        )
+    compiled = nutpie.compile_pymc_model(graph, backend="numba", freeze_model=False)
+    assert isinstance(compiled, CompiledPyMCModel)
+    return compiled
 
 
 def _custom_transmission_support(

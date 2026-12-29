@@ -56,6 +56,9 @@ def _data_log_likelihood(*, model, onset_counts_vec):
 
 
 def test_infection_day_and_zero_likelihood():
+    # Evaluate the data term directly so day 0 needs no future change day.
+    first = _data_log_likelihood(model=ONSET, onset_counts_vec=[1])
+    assert first({"daily": [[2.0]]}) == 0
     evaluate = _data_log_likelihood(model=ONSET, onset_counts_vec=[1, 1])
     for last in (0.8, 3.0):
         # Allow roundoff in the logarithm and subtraction.
@@ -419,7 +422,11 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
                 change_days_vec=(7,), priors=(PRIOR, PRIOR)
             ),
         )
-    counts_vec = np.array([5, 0, 2, 3, 1, 2, 1, 4, 0, 3])
+    if model.timing == "symptom_onset" and n_periods == 1:
+        counts_vec = np.array([1, 1, 2])
+    else:
+        counts_vec = np.array([5, 0, 2, 3, 1, 2, 1, 4, 0, 3])
+    first_length = len(counts_vec) - 2
     rng = default_rng(51)
     with (
         patch.object(
@@ -428,9 +435,9 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
         patch.object(nutpie, "sample", wraps=nutpie.sample) as sample,
     ):
         fitter = ModelFitter(model=model)
-        fits = [fitter.fit(onset_counts_vec=counts_vec[:8], rng=rng)]
+        fits = [fitter.fit(onset_counts_vec=counts_vec[:first_length], rng=rng)]
         with event.install_recorder("numba:compile") as recorder:
-            for n_days in (9, 10):
+            for n_days in range(first_length + 1, len(counts_vec) + 1):
                 fits.append(fitter.fit(onset_counts_vec=counts_vec[:n_days], rng=rng))
         assert not any(record.is_start for _, record in recorder.buffer)
     compile_model.assert_called_once()
@@ -439,7 +446,7 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
     period_reproduction_number_vec = np.array([0.8, 1.25][:n_periods])
     # Examine all results after the updates, including the original observations.
     for n_days, (fit, call) in enumerate(
-        zip(fits, sample.call_args_list, strict=True), start=8
+        zip(fits, sample.call_args_list, strict=True), start=first_length
     ):
         compiled = call.args[0]
         assert compiled.compiled_logp_func is first.compiled_logp_func
@@ -484,3 +491,27 @@ def test_refit_trailing_zero() -> None:
             )
             # Same roundoff allowance as the daily sequence.
             assert actual == pytest.approx(expected, abs=1e-10)
+
+
+def test_refit_input_checks() -> None:
+    with pytest.raises(TypeError, match="Model"):
+        ModelFitter(model=None)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="fit_model"):
+        ModelFitter(model=replace(ONSET, reproduction_number_model=_build_stacked))
+    piecewise = PiecewiseReproductionNumber(change_days_vec=(2,), priors=(PRIOR, PRIOR))
+    fitter = ModelFitter(model=replace(SERIAL, reproduction_number_model=piecewise))
+    rng = default_rng(42)
+    with pytest.raises(ValueError, match="change day"):
+        fitter.fit(onset_counts_vec=[1, 0], rng=rng)
+    fitter.fit(onset_counts_vec=[1, 0, 0], rng=rng)
+    with pytest.raises(ValueError, match="day 4"):
+        fitter.fit(onset_counts_vec=[1, 0, 0, 0, 1], rng=rng)
+    with pytest.raises(ValueError, match="onset_counts_vec"):
+        fitter.fit(onset_counts_vec=[1, 0, 0, -1], rng=rng)
+    with pytest.raises(ValueError, match="day"):
+        fitter.fit(
+            onset_counts_vec=xr.DataArray([1, 0, 0, 0], coords={"day": [0, 1, 2, 4]}),
+            rng=rng,
+        )
+    with pytest.raises(TypeError, match="Generator"):
+        fitter.fit(onset_counts_vec=[1, 0, 0, 0], rng=42)  # ty: ignore[invalid-argument-type]
