@@ -24,7 +24,7 @@ Please report anything that looks wrong.
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/will-s-hart/renewcast/blob/main/CONTRIBUTING.md). You can request a feature, take on an issue, or point your own agent at one.
+See [CONTRIBUTING.md](https://github.com/will-s-hart/renewcast/blob/main/CONTRIBUTING.md). Bug reports and feature requests are welcome. Pull requests from outside the project are paused for now.
 
 ## License
 
