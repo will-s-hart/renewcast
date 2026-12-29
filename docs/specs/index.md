@@ -8,5 +8,6 @@ Each specification gives the model and its assumptions, symbols matched to the [
 :maxdepth: 1
 
 poisson
+windowed-reproduction-number
 continuous-delays
 ```
