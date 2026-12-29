@@ -1,13 +1,19 @@
+import ctypes
 from dataclasses import replace
-from math import factorial
+from math import factorial, log
+from statistics import NormalDist
 from time import process_time
+from unittest.mock import patch
 
 import numpy as np
+import nutpie
 import pymc as pm
 import pytensor.tensor as pt
 import pytest
 import xarray as xr
+from numba.core import event
 from numpy.random import default_rng
+from nutpie.compile_pymc import CompiledPyMCModel
 
 from renewcast import (
     ConstantReproductionNumber,
@@ -15,6 +21,7 @@ from renewcast import (
     Fit,
     LognormalPrior,
     Model,
+    ModelFitter,
     PiecewiseReproductionNumber,
     fit_model,
 )
@@ -76,8 +83,23 @@ def test_each_zero_day_contributes(model):
 def test_data_only_matches_daily_sums(model, onset_counts_vec):
     n_days = len(onset_counts_vec)
     reproduction_number_vec = np.array([2, 0.8, 1.1, 0.4, 1.4, 0.3])[:n_days]
+    expected = _daily_sum(
+        model=model,
+        onset_counts_vec=onset_counts_vec,
+        reproduction_number_vec=reproduction_number_vec,
+    )
+    evaluate = _data_log_likelihood(model=model, onset_counts_vec=onset_counts_vec)
+    # Allow roundoff from reordering the short sums and evaluating log-factorials.
+    assert evaluate({"daily": reproduction_number_vec[None, :]}) == pytest.approx(
+        expected, abs=1e-13
+    )
+
+
+def _daily_sum(
+    *, model: Model, onset_counts_vec: np.ndarray, reproduction_number_vec: np.ndarray
+) -> float:
     # Day-by-day sums with explicit lag keys from the guide.
-    if model is ONSET:
+    if model.timing == "symptom_onset":
         transmission, incubation = {0: 0.5, 1: 0.5}, {1: 0.25, 2: 0.75}
     else:
         transmission, incubation = {2: 0.4, 3: 0.6}, {0: 1}
@@ -94,11 +116,7 @@ def test_data_only_matches_daily_sums(model, onset_counts_vec):
         expected -= mean
         if count:
             expected += count * np.log(mean) - np.log(factorial(count))
-    evaluate = _data_log_likelihood(model=model, onset_counts_vec=onset_counts_vec)
-    # Allow roundoff from reordering the short sums and evaluating log-factorials.
-    assert evaluate({"daily": reproduction_number_vec[None, :]}) == pytest.approx(
-        expected, abs=1e-13
-    )
+    return expected
 
 
 @pytest.mark.parametrize(
@@ -368,3 +386,101 @@ def test_require_parameter_to_fit():
             onset_counts_vec=[1, 1],
             rng=default_rng(42),
         )
+
+
+def _compiled_likelihood(
+    *, compiled: CompiledPyMCModel, period_reproduction_number_vec: np.ndarray
+) -> float:
+    # Use the same callback and data pointers as the sampler (decision 4).
+    log_period_vec = np.log(period_reproduction_number_vec)
+    gradient_vec = np.empty_like(log_period_vec)
+    joint = ctypes.c_double()
+    pointer = ctypes.POINTER(ctypes.c_double)
+    status = compiled.compiled_logp_func.ctypes(
+        log_period_vec.size,
+        log_period_vec.ctypes.data_as(pointer),
+        gradient_vec.ctypes.data_as(pointer),
+        ctypes.byref(joint),
+        compiled.user_data.ctypes.data,
+    )
+    assert status == 0
+    # Including the transform Jacobian gives independent normal priors on log R.
+    prior = NormalDist(0, log(0.2) / NormalDist().inv_cdf(0.025))
+    return joint.value - sum(log(prior.pdf(value)) for value in log_period_vec)
+
+
+@pytest.mark.parametrize("model", [ONSET, SERIAL])
+@pytest.mark.parametrize("n_periods", [1, 2])
+def test_daily_refits(*, model: Model, n_periods: int) -> None:
+    if n_periods == 2:
+        model = replace(
+            model,
+            reproduction_number_model=PiecewiseReproductionNumber(
+                change_days_vec=(7,), priors=(PRIOR, PRIOR)
+            ),
+        )
+    counts_vec = np.array([5, 0, 2, 3, 1, 2, 1, 4, 0, 3])
+    rng = default_rng(51)
+    with (
+        patch.object(
+            nutpie, "compile_pymc_model", wraps=nutpie.compile_pymc_model
+        ) as compile_model,
+        patch.object(nutpie, "sample", wraps=nutpie.sample) as sample,
+    ):
+        fitter = ModelFitter(model=model)
+        fits = [fitter.fit(onset_counts_vec=counts_vec[:8], rng=rng)]
+        with event.install_recorder("numba:compile") as recorder:
+            for n_days in (9, 10):
+                fits.append(fitter.fit(onset_counts_vec=counts_vec[:n_days], rng=rng))
+        assert not any(record.is_start for _, record in recorder.buffer)
+    compile_model.assert_called_once()
+    assert sample.call_count == len(fits)
+    first = sample.call_args_list[0].args[0]
+    period_reproduction_number_vec = np.array([0.8, 1.25][:n_periods])
+    # Examine all results after the updates, including the original observations.
+    for n_days, (fit, call) in enumerate(
+        zip(fits, sample.call_args_list, strict=True), start=8
+    ):
+        compiled = call.args[0]
+        assert compiled.compiled_logp_func is first.compiled_logp_func
+        assert compiled.compiled_expand_func is first.compiled_expand_func
+        prefix_vec = counts_vec[:n_days]
+        np.testing.assert_array_equal(fit.onset_counts_vec, prefix_vec)
+        assert fit.model is model
+        daily_da = fit.posterior["reproduction_number"]
+        assert daily_da.dims == ("chain", "draw", "group", "day")
+        assert daily_da.shape == (4, 1000, 1, n_days)
+        np.testing.assert_array_equal(daily_da.group, [0])
+        np.testing.assert_array_equal(daily_da.day, np.arange(n_days))
+        period_vec = np.zeros(n_days, dtype=int)
+        period_vec[7:] = n_periods - 1
+        np.testing.assert_array_equal(
+            daily_da[:, :, 0, :],
+            fit.posterior["period_reproduction_number"].values[..., period_vec],
+        )
+        expected = _daily_sum(
+            model=model,
+            onset_counts_vec=prefix_vec,
+            reproduction_number_vec=period_reproduction_number_vec[period_vec],
+        )
+        actual = _compiled_likelihood(
+            compiled=compiled,
+            period_reproduction_number_vec=period_reproduction_number_vec,
+        )
+        # Decision 4 allows roundoff in the sum and subtraction of the prior.
+        assert actual == pytest.approx(expected, abs=1e-10)
+
+
+def test_refit_trailing_zero() -> None:
+    fitter = ModelFitter(model=SERIAL)
+    with patch.object(nutpie, "sample", wraps=nutpie.sample) as sample:
+        for n_days, expected in [(3, -0.32), (4, -0.80)]:
+            fitter.fit(
+                onset_counts_vec=[1] + [0] * (n_days - 1), rng=default_rng(n_days)
+            )
+            actual = _compiled_likelihood(
+                compiled=sample.call_args.args[0],
+                period_reproduction_number_vec=np.array([0.8]),
+            )
+            # Same roundoff allowance as the daily sequence.
+            assert actual == pytest.approx(expected, abs=1e-10)
