@@ -1,12 +1,13 @@
 import ctypes
 from dataclasses import replace
 from functools import partial
-from math import factorial, log
+from math import lgamma, log
 from statistics import NormalDist
 from sys import _getframe
 from time import process_time
 from unittest.mock import patch
 
+import arviz_stats as stats
 import numpy as np
 import nutpie
 import pymc as pm
@@ -26,6 +27,7 @@ from renewcast import (
     ModelFitter,
     PiecewiseReproductionNumber,
     fit_model,
+    simulate_outbreak,
 )
 from renewcast.fitting import _build_model
 
@@ -43,6 +45,11 @@ SERIAL = Model(
     serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
 )
 PADDED = replace(SERIAL, serial_interval=Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]))
+
+_FIRST_REFIT_DAY = 11
+_LAST_REFIT_DAY = 70
+_REFIT_CHANGE_DAY = 7
+_REFIT_DRAWS = 4000
 
 
 def _data_log_likelihood(*, model, onset_counts_vec):
@@ -120,7 +127,7 @@ def _daily_sum(
         )
         expected -= mean
         if count:
-            expected += count * np.log(mean) - np.log(factorial(count))
+            expected += count * log(mean) - lgamma(count + 1)
     return expected
 
 
@@ -502,7 +509,206 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
             period_reproduction_number_vec=period_reproduction_number_vec,
         )
         # Decision 4 allows roundoff in the sum and subtraction of the prior.
-        assert actual == pytest.approx(expected, abs=1e-10)
+        assert actual == pytest.approx(expected, abs=1e-10, rel=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "model", [SERIAL, ONSET], ids=["serial-interval", "symptom-onset"]
+)
+@pytest.mark.parametrize("n_periods", [1, 2])
+def test_long_daily_refits(*, model: Model, n_periods: int) -> None:
+    counts_vec = _refit_series(model=model)
+    if n_periods == 2:
+        model = replace(
+            model,
+            reproduction_number_model=PiecewiseReproductionNumber(
+                change_days_vec=(_REFIT_CHANGE_DAY,), priors=(PRIOR, PRIOR)
+            ),
+        )
+    seed_offset = 10_000 * (n_periods - 1)
+    if model.timing == "symptom_onset":
+        seed_offset += 20_000
+
+    reused, reused_mcse = _refit_summaries(
+        model=model,
+        counts_vec=counts_vec,
+        seed_offset=seed_offset + 2000,
+        n_periods=n_periods,
+        reuse=True,
+    )
+    fresh, fresh_mcse = _refit_summaries(
+        model=model,
+        counts_vec=counts_vec,
+        seed_offset=seed_offset + 1000,
+        n_periods=n_periods,
+        reuse=False,
+    )
+    # Axes are last observed day, period, and summary (mean then SD).
+    combined_mcse = np.hypot(reused_mcse, fresh_mcse)
+    assert np.all(np.isfinite(combined_mcse) & (combined_mcse > 0))
+    gaps = np.abs(reused - fresh) / combined_mcse
+    assert np.all(np.isfinite(gaps))
+    print(f"{model.timing}, {n_periods} period(s), {gaps.size} comparisons")
+    for period in range(n_periods):
+        for summary_index, summary in enumerate(("mean", "sd")):
+            gap_vec = gaps[:, period, summary_index]
+            index = int(gap_vec.argmax())
+            print(
+                f"period {period + 1} {summary}: max {gap_vec[index]:.6f} MCSE "
+                f"on day {index + _FIRST_REFIT_DAY}"
+            )
+    for index, period, summary in np.argwhere(gaps > 4):
+        print(
+            f"above 4 MCSE: day {index + _FIRST_REFIT_DAY}, period {period + 1}, "
+            f"{('mean', 'sd')[summary]}, gap={gaps[index, period, summary]:.6f}, "
+            f"reused={reused[index, period, summary]:.9g} "
+            f"+/- {reused_mcse[index, period, summary]:.6g}, "
+            f"fresh={fresh[index, period, summary]:.9g} "
+            f"+/- {fresh_mcse[index, period, summary]:.6g}"
+        )
+
+
+def _refit_series(*, model: Model) -> np.ndarray:
+    rng = default_rng(42)
+    if model.timing == "symptom_onset":
+        _, onset_counts_samples = simulate_outbreak(
+            initial_onset_count=20,
+            reproduction_number_vec=np.ones(_LAST_REFIT_DAY + 1),
+            n_draws=1,
+            rng=rng,
+            timing=model.timing,
+            incubation_period=model.incubation_period,
+            onset_to_transmission=model.onset_to_transmission,
+        )
+        return onset_counts_samples[0, 0]
+
+    # Match the draw order in decision 4, including the structural zero on day 1.
+    counts_vec = np.zeros(_LAST_REFIT_DAY + 1, dtype=int)
+    counts_vec[0] = 20
+    for day in range(2, counts_vec.size):
+        infectiousness = 0.4 * counts_vec[day - 2]
+        if day >= 3:
+            infectiousness += 0.6 * counts_vec[day - 3]
+        counts_vec[day] = rng.poisson(infectiousness)
+    return counts_vec
+
+
+def _refit_summaries(
+    *,
+    model: Model,
+    counts_vec: np.ndarray,
+    seed_offset: int,
+    n_periods: int,
+    reuse: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    fit_counts = (
+        ModelFitter(model=model).fit if reuse else partial(fit_model, model=model)
+    )
+    original_sample = nutpie.sample
+
+    def sample_experiment(compiled, **settings):
+        # Pin decision 4's sampling settings while using the package's seeds.
+        settings.update(chains=4, cores=4, tune=1000, draws=_REFIT_DRAWS)
+        return original_sample(compiled, **settings)
+
+    def fit_prefix(*, last_day: int) -> Fit:
+        return fit_counts(
+            onset_counts_vec=counts_vec[: last_day + 1],
+            rng=default_rng(seed_offset + last_day),
+        )
+
+    with (
+        patch.object(
+            nutpie, "compile_pymc_model", wraps=nutpie.compile_pymc_model
+        ) as compile_model,
+        patch.object(nutpie, "sample", side_effect=sample_experiment) as sample,
+    ):
+        fits = [fit_prefix(last_day=_FIRST_REFIT_DAY)]
+        with event.install_recorder("numba:compile") as recorder:
+            for last_day in range(_FIRST_REFIT_DAY + 1, _LAST_REFIT_DAY + 1):
+                fits.append(fit_prefix(last_day=last_day))
+        assert compile_model.call_count == (1 if reuse else 60)
+        assert sample.call_count == len(fits) == 60
+
+    compilation_starts = sum(record.is_start for _, record in recorder.buffer)
+    if reuse:
+        assert compilation_starts == 0
+
+    first_compiled = sample.call_args_list[0].args[0]
+    likelihood_errors = []
+    summaries = []
+    standard_errors = []
+    for last_day, (fit, call) in enumerate(
+        zip(fits, sample.call_args_list, strict=True), start=_FIRST_REFIT_DAY
+    ):
+        compiled = call.args[0]
+        if reuse:
+            assert compiled.compiled_logp_func is first_compiled.compiled_logp_func
+            assert compiled.compiled_expand_func is first_compiled.compiled_expand_func
+
+        # Check each result after all later fits have finished.
+        prefix_vec = counts_vec[: last_day + 1]
+        np.testing.assert_array_equal(fit.onset_counts_vec, prefix_vec)
+        day_vec = np.arange(last_day + 1)
+        period_vec = (n_periods - 1) * (day_vec >= _REFIT_CHANGE_DAY)
+        daily_da = fit.posterior["reproduction_number"]
+        period_samples = fit.posterior["period_reproduction_number"].values
+        assert daily_da.dims == ("chain", "draw", "group", "day")
+        assert daily_da.shape == (4, _REFIT_DRAWS, 1, last_day + 1)
+        np.testing.assert_array_equal(daily_da.day, day_vec)
+        np.testing.assert_array_equal(daily_da.group, [0])
+        np.testing.assert_array_equal(
+            daily_da.values[:, :, 0], period_samples[..., period_vec]
+        )
+        assert period_samples.shape == (4, _REFIT_DRAWS, n_periods)
+        assert np.all(np.isfinite(period_samples))
+
+        fixed_period_vec = np.array([0.8, 1.25][:n_periods])
+        expected = _daily_sum(
+            model=model,
+            onset_counts_vec=prefix_vec,
+            reproduction_number_vec=fixed_period_vec[period_vec],
+        )
+        actual = _compiled_likelihood(
+            compiled=compiled, period_reproduction_number_vec=fixed_period_vec
+        )
+        # Decision 4's absolute allowance for roundoff in the sum and prior subtraction.
+        np.testing.assert_allclose(
+            actual, expected, atol=1e-10, rtol=0, err_msg=f"day {last_day}"
+        )
+        likelihood_errors.append(abs(actual - expected))
+
+        summaries.append(
+            np.column_stack(
+                (
+                    period_samples.mean(axis=(0, 1)),
+                    period_samples.std(axis=(0, 1), ddof=1),
+                )
+            )
+        )
+        standard_errors.append(
+            [
+                [
+                    float(stats.mcse(period_samples[..., period], method=method))
+                    for method in ("mean", "sd")
+                ]
+                for period in range(n_periods)
+            ]
+        )
+
+    diagnostics = xr.concat([fit.diagnostics_ds for fit in fits], dim="prefix")
+    assert all(np.isfinite(values).all() for values in diagnostics.data_vars.values())
+    print(
+        f"{model.timing}, {n_periods} period(s), {'reused' if reuse else 'fresh'}: "
+        f"{compile_model.call_count} compile calls, {compilation_starts} Numba starts after first fit, "
+        f"max likelihood error={max(likelihood_errors):.3g}, "
+        f"max R-hat={float(diagnostics.max_r_hat.max()):.6f}, "
+        f"min bulk ESS={float(diagnostics.min_bulk_effective_sample_size.min()):.2f}, "
+        f"min tail ESS={float(diagnostics.min_tail_effective_sample_size.min()):.2f}, "
+        f"divergences={int(diagnostics.n_divergences.sum())}"
+    )
+    return np.asarray(summaries), np.asarray(standard_errors)
 
 
 def test_refit_trailing_zero() -> None:
@@ -517,7 +723,28 @@ def test_refit_trailing_zero() -> None:
                 period_reproduction_number_vec=np.array([0.8]),
             )
             # Same roundoff allowance as the daily sequence.
-            assert actual == pytest.approx(expected, abs=1e-10)
+            assert actual == pytest.approx(expected, abs=1e-10, rel=0)
+
+
+def test_refit_symptom_onset_uses_infection_day_reproduction_number() -> None:
+    # Day 1 can receive onsets from day-0 infections only. Check day 0
+    # directly because the change day cannot be part of a one-day fit.
+    first = _data_log_likelihood(model=ONSET, onset_counts_vec=[1])
+    assert first({"daily": [[2.0]]}) == 0
+
+    model = replace(
+        ONSET,
+        reproduction_number_model=PiecewiseReproductionNumber(
+            change_days_vec=(1,), priors=(PRIOR, PRIOR)
+        ),
+    )
+    with patch.object(nutpie, "sample", wraps=nutpie.sample) as sample:
+        ModelFitter(model=model).fit(onset_counts_vec=[1, 1], rng=default_rng(5))
+    actual = _compiled_likelihood(
+        compiled=sample.call_args.args[0],
+        period_reproduction_number_vec=np.array([2.0, 0.8]),
+    )
+    assert actual == pytest.approx(log(0.25) - 0.25, abs=1e-10, rel=0)
 
 
 def test_refit_input_checks() -> None:
