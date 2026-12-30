@@ -80,12 +80,29 @@ group has index 0 and days run from 0 to 5. To ask about
 [further onsets or infections](risk.md), pass the fit and a choice of
 future R to either risk function.
 
-Negative, fractional or missing counts raise an error. For an xarray
-vector with dimension `day`, use integer coordinates starting at zero
-with no gaps. The fitter reports the first positive count with no
-possible source. For example, the serial interval above rules out onsets
-on day 1 even with a positive day-0 count. With only day 0 or all counts
-zero, the data give no information about R.
+Negative, fractional or missing counts raise an error. The fitter reports
+the first positive count with no possible source. For example, the serial
+interval above rules out onsets on day 1 even with a positive day-0 count.
+With only day 0 or all counts zero, the data give no information about R.
+
+### Supply labeled days
+
+Both `fit_model` and `ModelFitter.fit` require an xarray `DataArray` to have
+a single `day` dimension with consecutive integer coordinates from 0.
+Other array-like inputs are read by position, with the first value on day 0.
+For example, passing a pandas Series indexed `[0, 1, 5]` or its values would
+place the last count on day 2. Check the index before passing the values, or
+carry the index into a `DataArray` so the fitter can detect the gap.
+
+```python
+import pandas as pd
+import xarray as xr
+
+series = pd.Series([1, 0, 1], index=[0, 1, 5])
+counts_da = xr.DataArray(series.to_numpy(), dims="day", coords={"day": series.index})
+# Raises ValueError because days 2 through 4 are missing.
+fit_model(model=model, onset_counts_vec=counts_da, rng=default_rng(42))
+```
 
 ### Check the sampler
 

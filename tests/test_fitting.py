@@ -150,6 +150,73 @@ def test_invalid_counts(counts):
         fit_model(model=ONSET, onset_counts_vec=counts, rng=default_rng(42))
 
 
+@pytest.fixture(params=["single", "reusable"])
+def fit_onset_series(request):
+    if request.param == "single":
+        return partial(fit_model, model=ONSET)
+    return ModelFitter(model=ONSET).fit
+
+
+@pytest.mark.parametrize(
+    ("counts_da", "message"),
+    [
+        pytest.param(
+            xr.DataArray([1, 0, 1], dims="time", coords={"time": [0, 1, 5]}),
+            "'day' dimension with consecutive integer coordinates starting at 0",
+            id="wrong-dimension",
+        ),
+        pytest.param(
+            xr.DataArray([[1, 0, 1]], dims=("group", "day"), coords={"day": [0, 1, 2]}),
+            "'day' dimension with consecutive integer coordinates starting at 0",
+            id="extra-dimension",
+        ),
+        *[
+            pytest.param(
+                xr.DataArray([1, 0, 1], dims="day", coords={"day": day_vec}),
+                "consecutive day coordinates starting at 0",
+                id=case,
+            )
+            for case, day_vec in [
+                ("gap", [0, 1, 5]),
+                ("duplicate", [0, 1, 1]),
+                ("nonzero-start", [1, 2, 3]),
+            ]
+        ],
+        pytest.param(
+            xr.DataArray([1, 0, 1], dims="day"),
+            "integer day coordinates",
+            id="missing-coordinates",
+        ),
+        pytest.param(
+            xr.DataArray([1, 0, 1], dims="day", coords={"day": [0.0, 1.0, 2.0]}),
+            "integer day coordinates",
+            id="float-coordinates",
+        ),
+    ],
+)
+def test_invalid_labeled_onset_days(fit_onset_series, counts_da, message):
+    with (
+        patch.object(
+            nutpie,
+            "compile_pymc_model",
+            side_effect=AssertionError("Invalid onset days reached compilation"),
+        ),
+        pytest.raises(ValueError, match=message),
+    ):
+        fit_onset_series(onset_counts_vec=counts_da, rng=default_rng(42))
+
+
+def test_labeled_onset_days_match_positional_counts(fit_onset_series):
+    counts = [1, 0, 1]
+    counts_da = xr.DataArray(counts, dims="day", coords={"day": [0, 1, 2]})
+    positional = fit_onset_series(onset_counts_vec=counts, rng=default_rng(42))
+    labeled = fit_onset_series(onset_counts_vec=counts_da, rng=default_rng(42))
+    np.testing.assert_array_equal(positional.onset_counts_vec, counts)
+    np.testing.assert_array_equal(labeled.onset_counts_vec, positional.onset_counts_vec)
+    xr.testing.assert_equal(labeled.posterior.day, positional.posterior.day)
+    np.testing.assert_array_equal(labeled.posterior.day, counts_da.day)
+
+
 @pytest.mark.parametrize(
     ("model", "counts", "day"),
     [
