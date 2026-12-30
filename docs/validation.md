@@ -1,8 +1,8 @@
 # Validation
 
-On 2026-12-29, `pixi run check` and `pixi run test-slow` passed on
-[`23872c5`](https://github.com/will-s-hart/renewcast/commit/23872c57c35b5cdf924794d5dc30c88206ab4f93).
-The standard suite passed 350 tests with 100% line coverage, and all 36
+On 2026-12-30, `pixi run check` and `pixi run test-slow` passed on
+[`466f38c`](https://github.com/will-s-hart/renewcast/commit/466f38c229708216fc494d568c1f22ebc6188f6f).
+The standard suite passed 366 tests with 100% line coverage, and all 36
 slow test cases passed.
 
 ## Poisson simulation
@@ -257,6 +257,22 @@ is $4\sqrt{p(1-p)/n}$. Here $n$ is the number of matching runs or the
 The largest difference was 1.86 standard errors, for further onsets
 in direct continuations of `[1, 0]` with zero future R. Every
 zero-risk comparison had exactly zero events.
+
+## Poisson daily refits
+
+The standard suite's `test_daily_refits` passed for symptom-onset and
+serial-interval timing, each with constant R and with two R periods.
+Each sequence uses seed 51, fits three consecutive prefixes, and compiles
+once. The later fits reuse the compiled functions without additional
+Numba compilation. At every prefix the compiled data log likelihood
+agreed with an independent daily sum within `1e-10` absolute error.
+The check uses R = 0.8 for the constant fit and R = 0.8 and 1.25 for the
+two-period fit, with the second period starting on day 7.
+
+The serial-interval trailing-zero check also passed at the same
+tolerance. At R = 0.8, the data log likelihood matched −0.32 for
+`[1, 0, 0]` and −0.80 for `[1, 0, 0, 0]`. The fit seeds were 3 and 4,
+respectively.
 
 ## Recovery of constant R
 
