@@ -16,7 +16,6 @@ from renewcast.likelihood import (
     _build_onset_log_likelihood,
     _check_onset_support,
     _onset_weights,
-    _validate_onset_counts,
     build_poisson_log_likelihood,
 )
 from renewcast.model import (
@@ -24,6 +23,7 @@ from renewcast.model import (
     LognormalPrior,
     Model,
     PiecewiseReproductionNumber,
+    _validate_onset_counts,
 )
 from renewcast.results import Fit, _require_consecutive_days
 

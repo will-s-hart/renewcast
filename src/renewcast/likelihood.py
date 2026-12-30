@@ -9,7 +9,12 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.special import gammaln, xlogy
 
 from renewcast.delays import Delay, _apply_delay
-from renewcast.model import Model, _resolve_timing_delays, _Timing
+from renewcast.model import (
+    Model,
+    _resolve_timing_delays,
+    _Timing,
+    _validate_onset_counts,
+)
 
 if TYPE_CHECKING:
     from pytensor.tensor import TensorVariable
@@ -217,26 +222,6 @@ def _onset_weights(
             n_output_days=n_days,
         )
     return weights_mat
-
-
-def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64]:
-    if np.ma.is_masked(onset_counts_vec):
-        raise ValueError("Supply onset_counts_vec without missing days.")
-    onset_counts_vec = np.asarray(onset_counts_vec)
-    if (
-        onset_counts_vec.ndim != 1
-        or onset_counts_vec.size == 0
-        or onset_counts_vec.dtype.kind not in "iuf"
-        or not np.all(
-            np.isfinite(onset_counts_vec)
-            & (onset_counts_vec >= 0)
-            & (onset_counts_vec == np.floor(onset_counts_vec))
-        )
-    ):
-        raise ValueError(
-            "Provide onset_counts_vec as a nonempty vector of nonnegative integer counts."
-        )
-    return onset_counts_vec.astype(np.float64)
 
 
 def _check_onset_support(

@@ -8,6 +8,7 @@ def test_public_api():
         "ConstantReproductionNumber",
         "Delay",
         "Fit",
+        "GammaPrior",
         "LognormalPrior",
         "Model",
         "ModelFitter",
@@ -16,6 +17,7 @@ def test_public_api():
         "compute_additional_case_risk",
         "compute_additional_transmission_risk",
         "fit_model",
+        "fit_windowed_reproduction_number",
         "simulate_outbreak",
         "simulate_continuation",
     }

@@ -8,12 +8,42 @@ from math import inf
 from numbers import Integral, Real
 from typing import TYPE_CHECKING, Literal, Protocol
 
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
 from renewcast.delays import Delay
 
 if TYPE_CHECKING:
     from pytensor.tensor import TensorVariable
 
 type _Timing = Literal["symptom_onset", "serial_interval"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class GammaPrior:
+    """Describe a gamma prior for a window's reproduction number.
+
+    Parameters
+    ----------
+    mean : float
+        Positive finite mean in secondary infections per primary case
+        under constant conditions.
+    sd : float
+        Positive finite standard deviation in the same units.
+    """
+
+    mean: float
+    sd: float
+
+    def __post_init__(self) -> None:
+        """Validate the original-scale prior moments."""
+        for name, value in (("mean", self.mean), ("sd", self.sd)):
+            if (
+                isinstance(value, (bool, np.timedelta64))
+                or not isinstance(value, Real)
+                or not 0 < value < inf
+            ):
+                raise ValueError(f"Supply a finite positive {name} for GammaPrior.")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -226,6 +256,26 @@ def _resolve_timing_delays(
             "For symptom_onset timing supply onset_to_transmission starting at lag 0 or later."
         )
     return onset_to_transmission, incubation_period
+
+
+def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64]:
+    if np.ma.is_masked(onset_counts_vec):
+        raise ValueError("Supply onset_counts_vec without missing days.")
+    onset_counts_vec = np.asarray(onset_counts_vec)
+    if (
+        onset_counts_vec.ndim != 1
+        or onset_counts_vec.size == 0
+        or onset_counts_vec.dtype.kind not in "iuf"
+        or not np.all(
+            np.isfinite(onset_counts_vec)
+            & (onset_counts_vec >= 0)
+            & (onset_counts_vec == np.floor(onset_counts_vec))
+        )
+    ):
+        raise ValueError(
+            "Provide onset_counts_vec as a nonempty vector of nonnegative integer counts."
+        )
+    return onset_counts_vec.astype(np.float64)
 
 
 class _CustomReproductionNumber(Protocol):
