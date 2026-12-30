@@ -312,14 +312,14 @@ def test_invalid_simulation_inputs(overrides, message):
 
 
 @pytest.mark.parametrize(
-    ("argument", "duration"),
+    ("overrides", "argument"),
     [
-        ("initial_onset_count", np.timedelta64(3, "ns")),
-        ("initial_onset_count", np.timedelta64(3, "D")),
-        ("n_draws", np.timedelta64(2, "ns")),
+        ({"initial_onset_count": np.timedelta64(3, "ns")}, "initial_onset_count"),
+        ({"initial_onset_count": np.timedelta64(3, "D")}, "initial_onset_count"),
+        ({"n_draws": np.timedelta64(2, "ns")}, "n_draws"),
     ],
 )
-def test_outbreak_rejects_durations_as_counts(argument, duration):
+def test_outbreak_rejects_durations_as_counts(overrides, argument):
     inputs = dict(
         initial_onset_count=3,
         reproduction_number_vec=[2, 1],
@@ -328,7 +328,7 @@ def test_outbreak_rejects_durations_as_counts(argument, duration):
         **SYMPTOM_ONSET,
     )
     with pytest.raises(ValueError, match=argument):
-        simulate_outbreak(**(inputs | {argument: duration}))
+        simulate_outbreak(**(inputs | overrides))
 
 
 @pytest.mark.parametrize(
