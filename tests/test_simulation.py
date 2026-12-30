@@ -53,18 +53,38 @@ def test_reproducible_counts_with_group_axis():
     assert np.any(infection_counts_by_group_samples[:, 0, 0] > 0)
 
 
-def test_unsigned_draw_count_matches_python_integer():
-    def run(*, n_draws):
+@pytest.mark.parametrize("integer_type", [np.int64, np.uint64])
+def test_numpy_simulation_counts_match_python_integers(integer_type):
+    def run(*, initial_onset_count, n_draws):
         return simulate_outbreak(
-            timing="serial_interval",
-            serial_interval=Delay(first_lag=1, pmf_vec=[1]),
-            initial_onset_count=1,
-            reproduction_number_vec=[1, 1],
+            initial_onset_count=initial_onset_count,
+            reproduction_number_vec=[2, 0.8, 0.8, 0.8],
             n_draws=n_draws,
             rng=np.random.default_rng(5),
+            **SYMPTOM_ONSET,
         )
 
-    np.testing.assert_array_equal(run(n_draws=np.uint64(2)), run(n_draws=2))
+    numpy_counts = run(initial_onset_count=integer_type(3), n_draws=integer_type(2))
+    python_counts = run(initial_onset_count=3, n_draws=2)
+    for numpy_counts_by_group_samples, python_counts_by_group_samples in zip(
+        numpy_counts, python_counts, strict=True
+    ):
+        assert numpy_counts_by_group_samples.shape == (2, 1, 4)
+        np.testing.assert_array_equal(
+            numpy_counts_by_group_samples, python_counts_by_group_samples
+        )
+    np.testing.assert_array_equal(numpy_counts[1][:, 0, 0], [3, 3])
+
+
+def test_zero_initial_onsets_are_valid():
+    for counts_by_group_samples in simulate_outbreak(
+        initial_onset_count=0,
+        reproduction_number_vec=[2, 1],
+        n_draws=2,
+        rng=np.random.default_rng(5),
+        **SYMPTOM_ONSET,
+    ):
+        np.testing.assert_array_equal(counts_by_group_samples, 0)
 
 
 def test_simulation_without_loading_pymc():
@@ -292,14 +312,42 @@ def test_invalid_simulation_inputs(overrides, message):
 
 
 @pytest.mark.parametrize(
+    ("argument", "duration"),
+    [
+        ("initial_onset_count", np.timedelta64(3, "ns")),
+        ("initial_onset_count", np.timedelta64(3, "D")),
+        ("n_draws", np.timedelta64(2, "ns")),
+    ],
+)
+def test_outbreak_rejects_durations_as_counts(argument, duration):
+    inputs = dict(
+        initial_onset_count=3,
+        reproduction_number_vec=[2, 1],
+        n_draws=2,
+        rng=np.random.default_rng(10),
+        **SYMPTOM_ONSET,
+    )
+    with pytest.raises(ValueError, match=argument):
+        simulate_outbreak(**(inputs | {argument: duration}))
+
+
+@pytest.mark.parametrize(
     ("overrides", "message"),
     [
         ({"onset_counts_vec": []}, "onset_counts_vec"),
         ({"onset_counts_vec": [1, -1]}, "onset_counts_vec"),
         ({"onset_counts_vec": [1, 0.5]}, "onset_counts_vec"),
         ({"onset_counts_vec": [1, np.nan]}, "onset_counts_vec"),
+        pytest.param(
+            {"onset_counts_vec": [np.timedelta64(3, "ns"), np.timedelta64(0, "ns")]},
+            "onset_counts_vec",
+            id="duration-onsets",
+        ),
         ({"onset_counts_vec": np.ma.array([1, 0], mask=[False, True])}, "missing days"),
         ({"onset_counts_vec": [[1, 1]]}, "onset_counts_vec"),
+        pytest.param(
+            {"n_draws": np.timedelta64(2, "ns")}, "n_draws", id="duration-draw-count"
+        ),
         ({"reproduction_number_vec": [2]}, "reproduction_number_vec"),
         ({"future_reproduction_number_vec": []}, "future_reproduction_number_vec"),
         (
