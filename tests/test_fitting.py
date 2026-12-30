@@ -1,7 +1,7 @@
 import ctypes
 from dataclasses import replace
 from functools import partial
-from math import factorial, log
+from math import lgamma, log
 from statistics import NormalDist
 from sys import _getframe
 from time import process_time
@@ -120,7 +120,7 @@ def _daily_sum(
         )
         expected -= mean
         if count:
-            expected += count * np.log(mean) - np.log(factorial(count))
+            expected += count * log(mean) - lgamma(count + 1)
     return expected
 
 
@@ -502,7 +502,7 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
             period_reproduction_number_vec=period_reproduction_number_vec,
         )
         # Decision 4 allows roundoff in the sum and subtraction of the prior.
-        assert actual == pytest.approx(expected, abs=1e-10)
+        assert actual == pytest.approx(expected, abs=1e-10, rel=0)
 
 
 def test_refit_trailing_zero() -> None:
@@ -517,7 +517,28 @@ def test_refit_trailing_zero() -> None:
                 period_reproduction_number_vec=np.array([0.8]),
             )
             # Same roundoff allowance as the daily sequence.
-            assert actual == pytest.approx(expected, abs=1e-10)
+            assert actual == pytest.approx(expected, abs=1e-10, rel=0)
+
+
+def test_refit_symptom_onset_uses_infection_day_reproduction_number() -> None:
+    # Day 1 can receive onsets from day-0 infections only. Check day 0
+    # directly because the change day cannot be part of a one-day fit.
+    first = _data_log_likelihood(model=ONSET, onset_counts_vec=[1])
+    assert first({"daily": [[2.0]]}) == 0
+
+    model = replace(
+        ONSET,
+        reproduction_number_model=PiecewiseReproductionNumber(
+            change_days_vec=(1,), priors=(PRIOR, PRIOR)
+        ),
+    )
+    with patch.object(nutpie, "sample", wraps=nutpie.sample) as sample:
+        ModelFitter(model=model).fit(onset_counts_vec=[1, 1], rng=default_rng(5))
+    actual = _compiled_likelihood(
+        compiled=sample.call_args.args[0],
+        period_reproduction_number_vec=np.array([2.0, 0.8]),
+    )
+    assert actual == pytest.approx(log(0.25) - 0.25, abs=1e-10, rel=0)
 
 
 def test_refit_input_checks() -> None:
