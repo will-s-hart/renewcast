@@ -48,7 +48,9 @@ def fit_model(
         Poisson model with complete reporting and fixed delays in days.
     onset_counts_vec : array-like
         One nonnegative integer count per day starting at day 0. Include
-        trailing zeros. Missing days are invalid.
+        trailing zeros. For an xarray DataArray, use a single ``day``
+        dimension with consecutive integer coordinates starting at 0.
+        Other array-like inputs are read by position, starting at day 0.
     rng : numpy.random.Generator
         Supplies a seed for four chains with 1,000 warmup iterations and
         1,000 retained draws each.
@@ -109,7 +111,10 @@ class ModelFitter:
         ----------
         onset_counts_vec : array-like
             Nonnegative integer counts for consecutive days starting at
-            day 0, including all observed zeros.
+            day 0, including all observed zeros. For an xarray DataArray,
+            use a single ``day`` dimension with consecutive integer
+            coordinates starting at 0. Other array-like inputs are read by
+            position, starting at day 0.
         rng : numpy.random.Generator
             Supplies a seed for four new chains with 1,000 warmup iterations
             and 1,000 retained draws each.
@@ -172,7 +177,12 @@ def _fit_counts(
 ) -> NDArray[np.float64]:
     if not isinstance(rng, np.random.Generator):
         raise TypeError("Supply a numpy.random.Generator for rng.")
-    if isinstance(onset_counts_vec, xr.DataArray) and "day" in onset_counts_vec.dims:
+    if isinstance(onset_counts_vec, xr.DataArray):
+        if onset_counts_vec.dims != ("day",):
+            raise ValueError(
+                "Use a single 'day' dimension with consecutive integer coordinates "
+                "starting at 0 for onset_counts_vec."
+            )
         _require_consecutive_days(
             array_da=onset_counts_vec, first_day=0, name="onset_counts_vec"
         )
