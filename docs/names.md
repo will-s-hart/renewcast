@@ -31,6 +31,7 @@ Allowed abbreviations: `rng` (random generator), `pmf`, `cdf`, `n_` (number of),
 | Infections, by day of infection | $I_t$ | `infection_counts` | |
 | Given symptom onsets on day 0 | $C_0$ | `initial_onset_count` | |
 | Symptom onsets, reported or not, by day of onset | $C_t$ | `onset_counts` | `total_incidence` |
+| Total onsets in an estimation window | $N$ | `window_onset_count` | |
 | Onsets that have been reported, by day of onset | $D_t$ | `reported_onset_counts` | `reported_incidence` |
 | Onsets that have not been reported | $U_t$ | `unreported_onset_counts` | `unreported_incidence` |
 | Reports, by day of report | | `report_counts` | |
@@ -59,6 +60,7 @@ In serial-interval models, transmission and onset are treated as one event, coun
 | Concept | Symbol | Name | Used before |
 |---|---|---|---|
 | Infectiousness of all cases on a day, before multiplying by R | $\lambda_t$ | `infectiousness` | `foi`, `total_inf` |
+| Sum of daily infectiousness in an estimation window | $E$ | `window_infectiousness` | |
 | Infectiousness of the cases with onset on one day (SSI) | $Y_t$ | `cohort_infectiousness` | `cohort_inf` |
 | Infectiousness on a day after event-level variation (SSE) | $Z_t$ | `realized_infectiousness` | `total_inf` |
 | Expected infections on a day | $\mu_t$ | `expected_infections` | `expected_infection_incidence_local` |
@@ -90,10 +92,12 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 | Model description before fitting (`Model`) | `model` |
 | Part that supplies daily R, such as `ConstantReproductionNumber` | `reproduction_number_model` |
 | Distribution for an unknown parameter, such as `LognormalPrior` | `prior` |
-| Mean of a prior on the original scale, or of a continuous delay in days | `mean` |
+| Mean of a prior or posterior on the original scale, or of a continuous delay in days | `mean` |
 | Standard deviation on the same scale | `sd` |
 | Median on the parameter's original scale | `median` |
 | 2.5th percentile on that scale | `percentile_2_5` |
+| 97.5th percentile on that scale | `percentile_97_5` |
+| Shape and rate (inverse scale) of a gamma distribution | `shape`, `rate` |
 | First day of each new period after day 0 | `change_days_vec` |
 | Independent prior for each period in order | `priors` |
 | Reproduction number in one period | `period_reproduction_number` |
@@ -120,6 +124,7 @@ The documentation may use the short names SSE, SSI and SSD, and SO for symptom-o
 |---|---|
 | Day index, starting at 0 on the first day of data | `day` |
 | Last day of data, $T$ | `last_data_day` |
+| First and last days of an estimation window, inclusive | `start_day`, `end_day` |
 | Last future day required by a calculation | `last_required_day` |
 | Number of days of data | `n_days` |
 | Delay in days | `lag` |
