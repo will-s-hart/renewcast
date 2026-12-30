@@ -91,7 +91,7 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 |---|---|
 | Model description before fitting (`Model`) | `model` |
 | Part that supplies daily R, such as `ConstantReproductionNumber` | `reproduction_number_model` |
-| Distribution for an unknown parameter, such as `LognormalPrior` | `prior` |
+| Distribution for an unknown parameter, such as `LognormalPrior` or `GammaPrior` | `prior` |
 | Mean of a prior or posterior on the original scale, or of a continuous delay in days | `mean` |
 | Standard deviation on the same scale | `sd` |
 | Median on the parameter's original scale | `median` |
@@ -102,6 +102,7 @@ The [model design](decisions/0003-model-design.md) distinguishes a description o
 | Independent prior for each period in order | `priors` |
 | Reproduction number in one period | `period_reproduction_number` |
 | Reusable fitter for a fixed model (`ModelFitter`) | `fitter` |
+| Posterior summaries and totals for each estimation window | `estimates_ds` |
 | Model, observations and inference results together | `fit` |
 | ArviZ results of sampling | `inference_data` |
 | Summary of convergence checks | `diagnostics_ds` |
@@ -124,6 +125,8 @@ The documentation may use the short names SSE, SSI and SSD, and SO for symptom-o
 |---|---|
 | Day index, starting at 0 on the first day of data | `day` |
 | Last day of data, $T$ | `last_data_day` |
+| Position of an estimate in the requested order | `window` |
+| Ordered pairs of inclusive endpoints for estimation | `windows` |
 | First and last days of an estimation window, inclusive | `start_day`, `end_day` |
 | Last future day required by a calculation | `last_required_day` |
 | Number of days of data | `n_days` |
