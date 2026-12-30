@@ -274,6 +274,56 @@ tolerance. At R = 0.8, the data log likelihood matched −0.32 for
 `[1, 0, 0]` and −0.80 for `[1, 0, 0, 0]`. The fit seeds were 3 and 4,
 respectively.
 
+### Sixty successive prefixes
+
+The slow check uses the public `ModelFitter.fit` and `fit_model` calls
+for each of four sequences. Fit every prefix from day 0 through the last
+observed day, which ranges from 11 to 70 inclusive. Include observed
+zeros. The synthetic series start with 20 onsets and use R = 1 and NumPy
+seed 42. Serial-interval timing reproduces [decision 4's series](decisions/0004-daily-refits.md#what-was-timed)
+with masses `[0.4, 0.6]` from lag 2. Symptom-onset timing uses
+`simulate_outbreak` with onset-to-transmission masses `[0.5, 0.5]` from
+lag 0 and incubation masses `[0.25, 0.75]` from lag 1.
+
+Both timings use constant R and two periods with the change on day 7.
+Each period has an independent lognormal prior with median 1 and 2.5th
+percentile 0.2. Initialize a new NumPy generator at each prefix with
+the last observed day plus 1,000 for fresh fits or 2,000 for reused
+fits. Add 10,000 for two periods and 20,000 for symptom-onset timing.
+The public functions use these generators to draw the nutpie seeds.
+Each fit uses four chains with 1,000 warmup iterations and 4,000 retained
+draws per chain. The test pins these settings at the sampler call
+and keeps the package's seed handling.
+
+Count calls to `nutpie.compile_pymc_model`. Verify that all 59 updates
+to each reusable fitter keep the original compiled log density and
+expansion functions and that Numba starts no compilation during those
+updates or their sampling runs. After the last fit, check each result's
+counts and daily R coordinates through its own last observed day.
+At every prefix, evaluate the compiled log density at R = 0.8, or
+at 0.8 and 1.25 for two periods. Subtract the prior on log R,
+then compare to the [independent scalar Poisson sum](specs/poisson.md#integrate-out-infection-counts)
+at an absolute tolerance of `1e-10` for roundoff.
+
+The short symptom-onset check gives a data log likelihood of 0 for
+`[1]` and `log(0.25) - 0.25` for `[1, 1]` at R = 2 on day 0 and
+R = 0.8 on day 1. Evaluate the data term directly for the one-day
+history, where the change day is outside the observed range.
+
+Compare each period's posterior mean and sample standard deviation
+between fresh and reused fits. Divide each absolute gap by the square
+root of the sum of the squared Monte Carlo standard errors. Report
+the largest gap for each summary and period, and flag every gap above
+four combined standard errors for investigation.
+
+Run both the full comparison and its short controls from the repository
+root.
+
+```bash
+pixi run test-slow -s tests/test_fitting.py -k long_daily_refits
+pixi run pytest --no-cov tests/test_fitting.py -k 'refit_trailing_zero or refit_symptom_onset'
+```
+
 ## Recovery of constant R
 
 The slow calibration test uses 100 independent outbreaks per timing,
