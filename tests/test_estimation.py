@@ -117,6 +117,19 @@ def test_no_infectiousness_returns_exponential_prior(onset_counts_vec, window):
     )
 
 
+def test_uninformative_window_preserves_prior_moments_exactly():
+    prior = GammaPrior(mean=1.5, sd=0.7)
+    estimates_ds = _estimate(windows=[(1, 1), (3, 5)], prior=prior)
+    assert estimates_ds["mean"][0, 0].item() == prior.mean
+    assert estimates_ds.sd[0, 0].item() == prior.sd
+
+
+@pytest.mark.parametrize("sd", [1e-200, 1e200])
+def test_unrepresentable_gamma_summaries(sd):
+    with pytest.raises(ValueError, match="mean and sd"):
+        _estimate(windows=[(1, 1)], prior=GammaPrior(mean=1, sd=sd))
+
+
 @pytest.mark.parametrize(
     ("onset_counts_vec", "window"), [([2, 0, 0], (1, 2)), ([2, 1, 0], (2, 2))]
 )

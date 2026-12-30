@@ -93,24 +93,13 @@ def fit_windowed_reproduction_number(
     window_infectiousness_vec = np.array(
         [infectiousness_vec[window].sum() for window in slices]
     )
-    # Gamma update in docs/specs/windowed-reproduction-number.md.
-    ratio = float(prior.mean) / float(prior.sd)
-    shape_vec = ratio * ratio + window_onset_count_vec
-    rate_vec = ratio / float(prior.sd) + window_infectiousness_vec
-    return xr.Dataset(
-        coords={
-            "start_day": ("window", start_day_vec),
-            "end_day": ("window", end_day_vec),
-        },
-        data_vars={
-            "window_onset_count": ("window", window_onset_count_vec),
-            "window_infectiousness": ("window", window_infectiousness_vec),
-            "mean": ("window", shape_vec / rate_vec),
-            "sd": ("window", np.sqrt(shape_vec) / rate_vec),
-            "percentile_2_5": ("window", gammaincinv(shape_vec, 0.025) / rate_vec),
-            "percentile_97_5": ("window", gammaincinv(shape_vec, 0.975) / rate_vec),
-        },
-    ).expand_dims(group=[0])
+    return _window_estimates(
+        start_day_vec=start_day_vec,
+        end_day_vec=end_day_vec,
+        prior=prior,
+        window_onset_count_vec=window_onset_count_vec,
+        window_infectiousness_vec=window_infectiousness_vec,
+    )
 
 
 def _window_days(
@@ -134,3 +123,53 @@ def _window_days(
         raise ValueError(message)
     start_day_vec, end_day_vec = np.array(pairs, dtype=np.int64).T
     return start_day_vec, end_day_vec
+
+
+def _window_estimates(
+    *,
+    start_day_vec: NDArray[np.int64],
+    end_day_vec: NDArray[np.int64],
+    prior: GammaPrior,
+    window_onset_count_vec: NDArray[np.float64],
+    window_infectiousness_vec: NDArray[np.float64],
+) -> xr.Dataset:
+    # Gamma update in docs/specs/windowed-reproduction-number.md. Divide
+    # first so we need not square a potentially large or small sd.
+    ratio = float(prior.mean) / float(prior.sd)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        shape_vec = ratio * ratio + window_onset_count_vec
+        rate_vec = ratio / float(prior.sd) + window_infectiousness_vec
+        mean_vec = shape_vec / rate_vec
+        sd_vec = np.sqrt(shape_vec) / rate_vec
+        percentile_2_5_vec = gammaincinv(shape_vec, 0.025) / rate_vec
+        percentile_97_5_vec = gammaincinv(shape_vec, 0.975) / rate_vec
+    if not np.all(
+        np.isfinite(mean_vec)
+        & (mean_vec > 0)
+        & np.isfinite(sd_vec)
+        & (sd_vec > 0)
+        & np.isfinite(percentile_2_5_vec)
+        & np.isfinite(percentile_97_5_vec)
+    ):
+        raise ValueError(
+            "Choose prior mean and sd giving representable gamma summaries."
+        )
+
+    # Avoid rounding the original moments when the likelihood is one.
+    unchanged_vec = window_infectiousness_vec == 0
+    mean_vec[unchanged_vec] = prior.mean
+    sd_vec[unchanged_vec] = prior.sd
+    return xr.Dataset(
+        coords={
+            "start_day": ("window", start_day_vec),
+            "end_day": ("window", end_day_vec),
+        },
+        data_vars={
+            "window_onset_count": ("window", window_onset_count_vec),
+            "window_infectiousness": ("window", window_infectiousness_vec),
+            "mean": ("window", mean_vec),
+            "sd": ("window", sd_vec),
+            "percentile_2_5": ("window", percentile_2_5_vec),
+            "percentile_97_5": ("window", percentile_97_5_vec),
+        },
+    ).expand_dims(group=[0])
