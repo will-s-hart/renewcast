@@ -10,6 +10,7 @@ def test_public_api():
         "Fit",
         "LognormalPrior",
         "Model",
+        "ModelFitter",
         "PiecewiseReproductionNumber",
         "__version__",
         "compute_additional_case_risk",

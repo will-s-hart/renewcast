@@ -1,11 +1,12 @@
 # 4. Refit a growing series with nutpie
 
-**Use one compiled graph with growing shared counts for serial-interval daily
-refits when the number of R parameters is fixed.** Padding is optional with
-the experimental graph below. The current package likelihood requires a
-fresh graph for each prefix. Recheck compilation reuse for symptom-onset
-timing, models that add parameters as the series grows, and other library
-versions.
+**Use one compiled graph with growing shared counts for daily Poisson
+refits when the number of R parameters is fixed.** The package's
+[`ModelFitter`](../model.md#refit-as-each-day-arrives) supports both
+serial-interval and symptom-onset timing. The experimental serial-interval
+graph below also works with growing counts and optional padding. Recheck
+compilation reuse for models that add parameters as the series grows and
+for other library versions.
 
 ## Using the package likelihood
 

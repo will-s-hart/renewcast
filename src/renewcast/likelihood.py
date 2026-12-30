@@ -171,17 +171,52 @@ def build_poisson_log_likelihood(
         delay=incubation_period,
         n_input_days=n_days,
         n_output_days=n_days,
-    )[1:]
-    onset_counts_vec = onset_counts_vec[1:]
+    )
+    return _build_onset_log_likelihood(
+        onset_counts_vec=pt.as_tensor_variable(onset_counts_vec),
+        expected_onsets_vec=expected_onsets_vec,
+    )
 
+
+def _build_onset_log_likelihood(
+    *, onset_counts_vec: TensorVariable, expected_onsets_vec: TensorVariable
+) -> TensorVariable:
+    import pytensor.tensor as pt
+
+    onset_counts_vec = onset_counts_vec[1:]
+    expected_onsets_vec = expected_onsets_vec[1:]
     # Substitute one before taking the log on zero-count days. This also
     # keeps the derivative of the log term finite at structural zeros.
     log_mean_vec = pt.log(pt.where(onset_counts_vec > 0, expected_onsets_vec, 1.0))
     return pt.sum(
         onset_counts_vec * log_mean_vec
         - expected_onsets_vec
-        - gammaln(onset_counts_vec + 1)
+        - pt.gammaln(onset_counts_vec + 1)
     )
+
+
+def _onset_weights(
+    *, model: Model, onset_counts_vec: NDArray[np.float64], period_vec: NDArray[np.intp]
+) -> NDArray[np.float64]:
+    # Rows are onset days, columns are infection-day periods. Group the
+    # terms in the Poisson mean by the R that multiplies them (specs/poisson.md).
+    onset_to_transmission, incubation_period = model._timing_delays
+    n_days = onset_counts_vec.size
+    infectiousness_vec = _apply_delay(
+        values_vec=onset_counts_vec,
+        delay=onset_to_transmission,
+        n_input_days=n_days,
+        n_output_days=n_days,
+    )
+    weights_mat = np.empty((n_days, period_vec[-1] + 1))
+    for period in range(weights_mat.shape[1]):
+        weights_mat[:, period] = _apply_delay(
+            values_vec=np.where(period_vec == period, infectiousness_vec, 0.0),
+            delay=incubation_period,
+            n_input_days=n_days,
+            n_output_days=n_days,
+        )
+    return weights_mat
 
 
 def _validate_onset_counts(*, onset_counts_vec: ArrayLike) -> NDArray[np.float64]:
