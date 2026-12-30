@@ -195,13 +195,15 @@ def fit_onset_series(request):
     ],
 )
 def test_invalid_labeled_onset_days(fit_onset_series, counts_da, message):
-    with patch.object(
-        nutpie,
-        "compile_pymc_model",
-        side_effect=AssertionError("Invalid onset days reached compilation"),
+    with (
+        patch.object(
+            nutpie,
+            "compile_pymc_model",
+            side_effect=AssertionError("Invalid onset days reached compilation"),
+        ),
+        pytest.raises(ValueError, match=message),
     ):
-        with pytest.raises(ValueError, match=message):
-            fit_onset_series(onset_counts_vec=counts_da, rng=default_rng(42))
+        fit_onset_series(onset_counts_vec=counts_da, rng=default_rng(42))
 
 
 def test_labeled_onset_days_match_positional_counts(fit_onset_series):
