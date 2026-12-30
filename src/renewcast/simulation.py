@@ -57,8 +57,9 @@ def simulate_outbreak(
         Both have shape (draw, group, day) with one group and include day 0.
         Given onsets are excluded from local infections.
     """
+    # NumPy also classifies timedelta64 scalars as integers.
     if (
-        isinstance(initial_onset_count, bool)
+        isinstance(initial_onset_count, (bool, np.timedelta64))
         or not isinstance(initial_onset_count, (int, np.integer))
         or not 0 <= initial_onset_count <= np.iinfo(np.int64).max
     ):
@@ -191,7 +192,7 @@ def _simulate_days(
     serial_interval: Delay | None,
 ) -> tuple[_Counts, _Counts]:
     if (
-        isinstance(n_draws, bool)
+        isinstance(n_draws, (bool, np.timedelta64))
         or not isinstance(n_draws, (int, np.integer))
         or n_draws < 1
     ):
