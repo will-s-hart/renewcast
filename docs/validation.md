@@ -280,8 +280,10 @@ The slow check uses the public `ModelFitter.fit` and `fit_model` calls
 for each of four sequences. Fit every prefix from day 0 through the last
 observed day, which ranges from 11 to 70 inclusive. Include observed
 zeros. The synthetic series start with 20 onsets and use R = 1 and NumPy
-seed 42. Serial-interval timing reproduces [decision 4's series](decisions/0004-daily-refits.md#what-was-timed)
-with masses `[0.4, 0.6]` from lag 2. Symptom-onset timing uses
+seed 42. Serial-interval timing uses masses `[0.4, 0.6]` from lag 2
+to reproduce the original series. [Decision 4](decisions/0004-daily-refits.md#what-was-timed)
+
+Symptom-onset timing uses
 `simulate_outbreak` with onset-to-transmission masses `[0.5, 0.5]` from
 lag 0 and incubation masses `[0.25, 0.75]` from lag 1.
 
@@ -302,8 +304,8 @@ updates or their sampling runs. After the last fit, check each result's
 counts and daily R coordinates through its own last observed day.
 At every prefix, evaluate the compiled log density at R = 0.8, or
 at 0.8 and 1.25 for two periods. Subtract the prior on log R,
-then compare to the [independent scalar Poisson sum](specs/poisson.md#integrate-out-infection-counts)
-at an absolute tolerance of `1e-10` for roundoff.
+then compare to an independent scalar Poisson sum with an absolute
+tolerance of `1e-10` for roundoff. [Poisson likelihood](specs/poisson.md#integrate-out-infection-counts)
 
 The short symptom-onset check gives a data log likelihood of 0 for
 `[1]` and `log(0.25) - 0.25` for `[1, 1]` at R = 2 on day 0 and
@@ -323,6 +325,42 @@ root.
 pixi run test-slow -s tests/test_fitting.py -k long_daily_refits
 pixi run pytest --no-cov tests/test_fitting.py -k 'refit_trailing_zero or refit_symptom_onset'
 ```
+
+### Recorded refit results
+
+The locked environment used Python 3.14.11, NumPy 2.5.5, SciPy 1.18.1,
+PyMC 6.5.1, PyTensor 3.4.1, nutpie 0.16.11, Numba 0.68.1,
+ArviZ Stats 1.4.0, and xarray 2026.12.0.
+
+Each reused sequence compiled once. Its 59 updates retained identical
+compiled functions and started zero Numba compilations. Each fresh
+sequence compiled 60 times. All 480 fits retained their own observations
+and daily R coordinates and had zero divergences. The likelihood errors
+and sampling diagnostics are aggregated over the 60 prefixes in each row.
+
+| Timing | R periods | Fit | Max absolute log likelihood error | Max R-hat | Min bulk ESS | Min tail ESS |
+|---|---:|---|---:|---:|---:|---:|
+| Serial interval | 1 | Reused | 8.53e-14 | 1.001220 | 6218.81 | 9905.17 |
+| Serial interval | 1 | Fresh | 1.14e-13 | 1.001255 | 6119.02 | 9892.01 |
+| Serial interval | 2 | Reused | 1.14e-13 | 1.001286 | 15451.79 | 10708.34 |
+| Serial interval | 2 | Fresh | 8.53e-14 | 1.001717 | 15292.93 | 10397.93 |
+| Symptom onset | 1 | Reused | 8.53e-14 | 1.001192 | 6208.72 | 8776.36 |
+| Symptom onset | 1 | Fresh | 1.14e-13 | 1.001447 | 6172.97 | 9298.45 |
+| Symptom onset | 2 | Reused | 8.53e-14 | 1.000983 | 14640.91 | 10559.04 |
+| Symptom onset | 2 | Fresh | 5.68e-14 | 1.001115 | 15184.75 | 9827.66 |
+
+All 720 posterior gaps were below four combined Monte Carlo standard
+errors. The table gives the maximum for each summary in combined
+standard errors and the last observed day where it occurred.
+
+| Timing | R periods | Period | Max mean gap (day) | Max standard deviation gap (day) |
+|---|---:|---:|---:|---:|
+| Serial interval | 1 | 1 | 3.3190 (67) | 2.6145 (13) |
+| Serial interval | 2 | 1 | 2.6551 (69) | 2.3018 (67) |
+| Serial interval | 2 | 2 | 3.4824 (66) | 2.1555 (33) |
+| Symptom onset | 1 | 1 | 3.1715 (18) | 2.3273 (53) |
+| Symptom onset | 2 | 1 | 2.4615 (30) | 2.9422 (16) |
+| Symptom onset | 2 | 2 | 2.5700 (16) | 2.4513 (43) |
 
 ## Recovery of constant R
 
