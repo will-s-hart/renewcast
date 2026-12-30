@@ -150,6 +150,8 @@ def _window_estimates(
         & (sd_vec > 0)
         & np.isfinite(percentile_2_5_vec)
         & np.isfinite(percentile_97_5_vec)
+        # A continuous gamma assigns zero probability to a single point.
+        & (percentile_2_5_vec < percentile_97_5_vec)
     ):
         raise ValueError(
             "Choose prior mean and sd giving representable gamma summaries."

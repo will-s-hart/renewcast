@@ -130,6 +130,25 @@ def test_unrepresentable_gamma_summaries(sd):
         _estimate(windows=[(1, 1)], prior=GammaPrior(mean=1, sd=sd))
 
 
+@pytest.mark.parametrize("sd", [172, 1e-20])
+def test_reject_collapsed_gamma_interval(sd: float) -> None:
+    # With no data contribution, both unit-rate percentiles underflow
+    # for sd=172. For sd=1e-20 both endpoints round to the prior mean.
+    with pytest.raises(ValueError, match="representable gamma summaries"):
+        _estimate(
+            onset_counts_vec=[0, 0],
+            serial_interval=Delay(first_lag=7, pmf_vec=[1]),
+            windows=[(1, 1)],
+            prior=GammaPrior(mean=1, sd=sd),
+        )
+
+
+def test_lower_percentile_alone_can_round_to_zero() -> None:
+    estimates_ds = _estimate(windows=[(1, 1)], prior=GammaPrior(mean=1, sd=20))
+    assert estimates_ds.percentile_2_5.item() == 0
+    assert estimates_ds.percentile_97_5.item() > 0
+
+
 @pytest.mark.parametrize(
     ("onset_counts_vec", "window"), [([2, 0, 0], (1, 2)), ([2, 1, 0], (2, 2))]
 )

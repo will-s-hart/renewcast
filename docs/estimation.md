@@ -28,7 +28,8 @@ The last window covers days 3–5. Its posterior mean is about 1.07
 secondary infections per primary case under constant conditions.
 The central 95% credible interval runs from 0.22 to 2.58. The prior
 mean and standard deviation must both be positive and finite, in
-the same units as R.
+the same units as R. If floating-point rounding makes both interval
+endpoints equal in any window, the estimator raises `ValueError`.
 
 The result is an xarray Dataset. The coordinates `start_day` and
 `end_day` follow the order of the requested windows. Each variable
