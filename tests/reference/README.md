@@ -67,3 +67,51 @@ deviation and the 2.5th and 97.5th percentiles to eight decimal places.
 The window indices are integers. A rerun should match at the saved
 precision. The agreement tolerance for the future renewcast estimator
 belongs to issue #6.
+
+# Shifted-gamma delay probabilities
+
+`shifted_gamma.csv` records the four short examples in the
+[continuous-delay specification](../../docs/specs/continuous-delays.md#compare-with-both-r-packages).
+The generator calls `EpiEstim::discr_si` and `primarycensored::dprimarycensored`
+from the pinned CRAN packages. It saves the probabilities to 17 significant digits.
+
+| `first_lag` | `mean` | `sd` | `last_lag` | Retained lags |
+| ---: | ---: | ---: | ---: | --- |
+| 0 | 1 | 1 | 2 | 0–2 |
+| 1 | 1.5 | 1 | 4 | 1–4 |
+| 1 | 2.6 | 1.5 | 6 | 1–6 |
+| 3 | 4.6 | 1.5 | 8 | 3–8 |
+
+For a renewcast lag `first_lag + j`, the primarycensored index is `j`
+and the EpiEstim lag is `j + 1`. The generator checks that EpiEstim's
+lag-zero mass is exactly zero before dropping it. The CSV records uncut
+masses from both packages and the conditioned masses from primarycensored.
+The primarycensored tail is one minus the sum of its uncut masses and
+appears on each row for that input. The Python test computes the EpiEstim
+conditioned masses and tail from its uncut masses. The test reads only the
+CSV and runs offline without R.
+
+## Regenerate the delay reference
+
+Use R 4.5.2 with [EpiEstim 2.2-5](https://cran.r-project.org/package=EpiEstim)
+and [primarycensored 1.6.0](https://cran.r-project.org/package=primarycensored).
+In an R session with `remotes` installed, run
+
+```r
+remotes::install_version("EpiEstim", version = "2.2-5",
+                         repos = "https://cloud.r-project.org", upgrade = "never")
+remotes::install_version("primarycensored", version = "1.6.0",
+                         repos = "https://cloud.r-project.org", upgrade = "never")
+```
+
+From the repository root, regenerate and compare the reference.
+
+```sh
+reference_dir=$(mktemp -d) &&
+Rscript --vanilla tests/reference/generate_shifted_gamma.R "$reference_dir" &&
+diff -u tests/reference/shifted_gamma.csv "$reference_dir/shifted_gamma.csv"
+```
+
+Different platforms can vary in the last digits. The Python comparison
+uses the specification's absolute tolerance of `1e-13` with zero relative
+tolerance.

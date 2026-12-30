@@ -1,4 +1,5 @@
 from math import exp, fsum
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -64,6 +65,70 @@ def test_shifted_gamma_calendar_days(
     with pytest.raises(ValueError, match="last_lag"):
         Delay.from_shifted_gamma(
             first_lag=first_lag, mean=mean, sd=sd, last_lag=first_lag - 1
+        )
+
+
+@pytest.mark.parametrize(
+    ("first_lag", "mean", "sd", "last_lag"),
+    [(0, 1, 1, 2), (1, 1.5, 1, 4), (1, 2.6, 1.5, 6), (3, 4.6, 1.5, 8)],
+)
+def test_shifted_gamma_against_r_references(
+    *, first_lag: int, mean: float, sd: float, last_lag: int
+) -> None:
+    reference_path = Path(__file__).with_name("reference") / "shifted_gamma.csv"
+    reference = np.genfromtxt(reference_path, delimiter=",", names=True)
+    rows = reference[
+        (reference["first_lag"] == first_lag)
+        & (reference["mean"] == mean)
+        & (reference["sd"] == sd)
+        & (reference["last_lag"] == last_lag)
+    ]
+
+    delay, removed_mass = Delay.from_shifted_gamma(
+        first_lag=first_lag, mean=mean, sd=sd, last_lag=last_lag
+    )
+
+    assert delay.first_lag == first_lag
+    assert delay.pmf_vec.shape == (last_lag - first_lag + 1,)
+    lag_vec = np.arange(first_lag, last_lag + 1)
+    np.testing.assert_array_equal(rows["lag"], lag_vec)
+    np.testing.assert_array_equal(rows["epiestim_lag"], lag_vec - first_lag + 1)
+    np.testing.assert_array_equal(rows["primarycensored_index"], lag_vec - first_lag)
+
+    raw_vec = delay.pmf_vec * (1 - removed_mass)
+    epiestim_raw_vec = rows["epiestim_raw"]
+    epiestim_retained_mass = fsum(epiestim_raw_vec)
+    # The specification allows 1e-13 for roundoff against independent integration.
+    for package, reference_raw_vec, reference_kept_vec, reference_tail in (
+        (
+            "EpiEstim",
+            epiestim_raw_vec,
+            epiestim_raw_vec / epiestim_retained_mass,
+            1 - epiestim_retained_mass,
+        ),
+        (
+            "primarycensored",
+            rows["primarycensored_raw"],
+            rows["primarycensored_kept"],
+            rows["primarycensored_tail"],
+        ),
+    ):
+        np.testing.assert_allclose(
+            raw_vec, reference_raw_vec, atol=1e-13, rtol=0, err_msg=f"{package} raw"
+        )
+        np.testing.assert_allclose(
+            delay.pmf_vec,
+            reference_kept_vec,
+            atol=1e-13,
+            rtol=0,
+            err_msg=f"{package} conditioned",
+        )
+        np.testing.assert_allclose(
+            removed_mass,
+            reference_tail,
+            atol=1e-13,
+            rtol=0,
+            err_msg=f"{package} tail",
         )
 
 
