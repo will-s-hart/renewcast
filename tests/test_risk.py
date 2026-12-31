@@ -171,6 +171,30 @@ def test_two_observed_onsets(fit, future_vec, case_risk, transmission_risk):
         )
 
 
+def test_day_four_reproduction_number_affects_only_transmission_risk(
+    fit: SimpleNamespace,
+) -> None:
+    without_day_four_da = _path(first_day=2, values=[0.4, 1.2, 0])
+    with_day_four_da = _path(first_day=2, values=[0.4, 1.2, 2])
+
+    xr.testing.assert_identical(
+        compute_additional_case_risk(
+            fit=fit, future_reproduction_number=without_day_four_da
+        ),
+        compute_additional_case_risk(
+            fit=fit, future_reproduction_number=with_day_four_da
+        ),
+    )
+    assert (
+        compute_additional_transmission_risk(
+            fit=fit, future_reproduction_number=with_day_four_da
+        ).item()
+        > compute_additional_transmission_risk(
+            fit=fit, future_reproduction_number=without_day_four_da
+        ).item()
+    )
+
+
 @pytest.fixture
 def batch(fit):
     fit.posterior = xr.Dataset(
