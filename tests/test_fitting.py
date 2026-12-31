@@ -632,6 +632,72 @@ def test_daily_refits(*, model: Model, n_periods: int) -> None:
         assert actual == pytest.approx(expected, abs=1e-10, rel=0)
 
 
+def test_refit_gap_limits(*, capsys: pytest.CaptureFixture[str]) -> None:
+    # Errors of 3 and 4 give a combined error of exactly 5.
+    fresh = np.ones((2, 2, 2))
+    reused = fresh.copy()
+    reused[0, 0, 0] += 4 * 5
+    reused[0, 1, 1] += 5 * 5
+    reused[1, 0, 0] += 6 * 5
+    compare = partial(
+        _check_refit_gaps,
+        timing="serial_interval",
+        reused=reused,
+        fresh=fresh,
+        reused_mcse=np.full_like(reused, 3),
+        fresh_mcse=np.full_like(fresh, 4),
+    )
+    compare()
+    output = capsys.readouterr().out
+    assert output.count("above 4 MCSE") == 2
+    assert "above 4 MCSE: day 11, period 2, sd, gap=5" in output
+    assert "above 4 MCSE: day 12, period 1, mean, gap=6" in output
+
+    fresh[1, 1, 1] += 7 * 5
+    with pytest.raises(
+        AssertionError, match="serial_interval.*day 12, period 2, sd, gap=7"
+    ):
+        compare()
+    assert capsys.readouterr().out.count("above 4 MCSE") == 3
+
+
+@pytest.mark.parametrize("method", ["reused", "fresh"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("max_r_hat", 1.011),
+        ("min_bulk_effective_sample_size", 399),
+        ("min_tail_effective_sample_size", 399),
+        ("n_divergences", 1),
+        ("max_r_hat", np.nan),
+        ("min_tail_effective_sample_size", np.inf),
+    ],
+)
+def test_refit_diagnostic_limits(*, method: str, field: str, value: float) -> None:
+    limits_ds = xr.Dataset(
+        {
+            "max_r_hat": 1.01,
+            "min_bulk_effective_sample_size": 400.0,
+            "min_tail_effective_sample_size": 400.0,
+            "n_divergences": 0,
+        }
+    )
+    reused_ds = xr.concat([limits_ds] * 3, dim="prefix")
+    fresh_ds = reused_ds.copy(deep=True)
+    compare = partial(
+        _check_refit_diagnostics,
+        timing="serial_interval",
+        reused_ds=reused_ds,
+        fresh_ds=fresh_ds,
+    )
+    compare()
+    # Only the middle prefix of one method fails.
+    failing_ds = reused_ds if method == "reused" else fresh_ds
+    failing_ds[field][1] = value
+    with pytest.raises(AssertionError, match=f"{method}, day 12"):
+        compare()
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "model", [SERIAL, ONSET], ids=["serial-interval", "symptom-onset"]
@@ -650,26 +716,63 @@ def test_long_daily_refits(*, model: Model, n_periods: int) -> None:
     if model.timing == "symptom_onset":
         seed_offset += 20_000
 
-    reused, reused_mcse = _refit_summaries(
+    reused, reused_mcse, reused_ds = _refit_summaries(
         model=model,
         counts_vec=counts_vec,
         seed_offset=seed_offset + 2000,
         n_periods=n_periods,
         reuse=True,
     )
-    fresh, fresh_mcse = _refit_summaries(
+    fresh, fresh_mcse, fresh_ds = _refit_summaries(
         model=model,
         counts_vec=counts_vec,
         seed_offset=seed_offset + 1000,
         n_periods=n_periods,
         reuse=False,
     )
+    _check_refit_diagnostics(
+        timing=model.timing, reused_ds=reused_ds, fresh_ds=fresh_ds
+    )
+    _check_refit_gaps(
+        timing=model.timing,
+        reused=reused,
+        reused_mcse=reused_mcse,
+        fresh=fresh,
+        fresh_mcse=fresh_mcse,
+    )
+
+
+def _check_refit_diagnostics(
+    *, timing: str, reused_ds: xr.Dataset, fresh_ds: xr.Dataset
+) -> None:
+    # Apply the package's sampler checks to every prefix of both methods.
+    for method, diagnostics_ds in (("reused", reused_ds), ("fresh", fresh_ds)):
+        for index in range(diagnostics_ds.sizes["prefix"]):
+            fit_ds = diagnostics_ds.isel(prefix=index)
+            context = f"{timing}, {method}, day {index + _FIRST_REFIT_DAY}"
+            for name, value in fit_ds.data_vars.items():
+                assert np.isfinite(value), f"{context}, {name}={float(value)}"
+            assert fit_ds.max_r_hat <= 1.01, context
+            assert fit_ds.min_bulk_effective_sample_size >= 400, context
+            assert fit_ds.min_tail_effective_sample_size >= 400, context
+            assert fit_ds.n_divergences == 0, context
+
+
+def _check_refit_gaps(
+    *,
+    timing: str,
+    reused: np.ndarray,
+    reused_mcse: np.ndarray,
+    fresh: np.ndarray,
+    fresh_mcse: np.ndarray,
+) -> None:
     # Axes are last observed day, period, and summary (mean then SD).
     combined_mcse = np.hypot(reused_mcse, fresh_mcse)
     assert np.all(np.isfinite(combined_mcse) & (combined_mcse > 0))
     gaps = np.abs(reused - fresh) / combined_mcse
     assert np.all(np.isfinite(gaps))
-    print(f"{model.timing}, {n_periods} period(s), {gaps.size} comparisons")
+    n_periods = gaps.shape[1]
+    print(f"{timing}, {n_periods} period(s), {gaps.size} comparisons")
     for period in range(n_periods):
         for summary_index, summary in enumerate(("mean", "sd")):
             gap_vec = gaps[:, period, summary_index]
@@ -678,15 +781,22 @@ def test_long_daily_refits(*, model: Model, n_periods: int) -> None:
                 f"period {period + 1} {summary}: max {gap_vec[index]:.6f} MCSE "
                 f"on day {index + _FIRST_REFIT_DAY}"
             )
+    # Report every flag before failing on the largest gap (docs/validation.md).
+    largest_gap = gaps.max()
+    worst = ""
     for index, period, summary in np.argwhere(gaps > 4):
-        print(
-            f"above 4 MCSE: day {index + _FIRST_REFIT_DAY}, period {period + 1}, "
+        detail = (
+            f"day {index + _FIRST_REFIT_DAY}, period {period + 1}, "
             f"{('mean', 'sd')[summary]}, gap={gaps[index, period, summary]:.6f}, "
             f"reused={reused[index, period, summary]:.9g} "
             f"+/- {reused_mcse[index, period, summary]:.6g}, "
             f"fresh={fresh[index, period, summary]:.9g} "
             f"+/- {fresh_mcse[index, period, summary]:.6g}"
         )
+        print(f"above 4 MCSE: {detail}")
+        if gaps[index, period, summary] == largest_gap:
+            worst = detail
+    assert largest_gap <= 6, f"{timing} above 6 MCSE: {worst}"
 
 
 def _refit_series(*, model: Model) -> np.ndarray:
@@ -721,7 +831,7 @@ def _refit_summaries(
     seed_offset: int,
     n_periods: int,
     reuse: bool,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, xr.Dataset]:
     fit_counts = (
         ModelFitter(model=model).fit if reuse else partial(fit_model, model=model)
     )
@@ -817,18 +927,17 @@ def _refit_summaries(
             ]
         )
 
-    diagnostics = xr.concat([fit.diagnostics_ds for fit in fits], dim="prefix")
-    assert all(np.isfinite(values).all() for values in diagnostics.data_vars.values())
+    diagnostics_ds = xr.concat([fit.diagnostics_ds for fit in fits], dim="prefix")
     print(
         f"{model.timing}, {n_periods} period(s), {'reused' if reuse else 'fresh'}: "
         f"{compile_model.call_count} compile calls, {compilation_starts} Numba starts after first fit, "
         f"max likelihood error={max(likelihood_errors):.3g}, "
-        f"max R-hat={float(diagnostics.max_r_hat.max()):.6f}, "
-        f"min bulk ESS={float(diagnostics.min_bulk_effective_sample_size.min()):.2f}, "
-        f"min tail ESS={float(diagnostics.min_tail_effective_sample_size.min()):.2f}, "
-        f"divergences={int(diagnostics.n_divergences.sum())}"
+        f"max R-hat={float(diagnostics_ds.max_r_hat.max()):.6f}, "
+        f"min bulk ESS={float(diagnostics_ds.min_bulk_effective_sample_size.min()):.2f}, "
+        f"min tail ESS={float(diagnostics_ds.min_tail_effective_sample_size.min()):.2f}, "
+        f"divergences={float(diagnostics_ds.n_divergences.sum()):g}"
     )
-    return np.asarray(summaries), np.asarray(standard_errors)
+    return np.asarray(summaries), np.asarray(standard_errors), diagnostics_ds
 
 
 def test_refit_trailing_zero() -> None:
