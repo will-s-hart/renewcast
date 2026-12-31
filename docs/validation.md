@@ -1,8 +1,8 @@
 # Validation
 
-On 2026-12-30, `pixi run check` and `pixi run test-slow` passed on
-[`466f38c`](https://github.com/will-s-hart/renewcast/commit/466f38c229708216fc494d568c1f22ebc6188f6f).
-The standard suite passed 366 tests with 100% line coverage, and all 36
+On 2026-12-31, `pixi run check` and `pixi run test-slow` passed on
+[`b85590f`](https://github.com/will-s-hart/renewcast/commit/b85590ff39531e35d86fba06bda169da0bd779f3).
+The standard suite passed 454 tests with 100% line coverage, and all 41
 slow test cases passed.
 
 ## Poisson simulation
@@ -472,3 +472,37 @@ the removed probability with first lag 1, mean 2.6, standard deviation
 1.5, and last lag 6.
 
 Run `pixi run test-slow tests/test_shifted_gamma.py` to repeat the check.
+
+### Pinned R references
+
+On 2026-12-31, the four offline cases in `tests/test_shifted_gamma.py`
+passed against EpiEstim 2.2-5 and primarycensored 1.6.0 for the
+[four worked examples](specs/continuous-delays.md#compare-with-both-r-packages).
+For each package, the test compared 19 uncut lag probabilities, the
+same 19 probabilities conditional on the cutoff, and four removed
+probabilities. All comparisons passed at `1e-13` absolute tolerance
+with zero relative tolerance. The largest absolute errors were
+`3.78e-15` for EpiEstim and `3.81e-15` for primarycensored, rounded up.
+Lag offsets and vector lengths matched exactly. The references are
+deterministic.
+
+Run `pixi run pytest --no-cov tests/test_shifted_gamma.py -k against_r_references`
+to repeat the comparison.
+
+## Windowed reproduction number
+
+On 2026-12-31, the slow check in `tests/test_estimation.py` passed for
+the [six-day example](specs/windowed-reproduction-number.md#simulation).
+With NumPy 2.5.5 and `default_rng(42)`, 43,763 of two million draws
+from the exponential prior with mean 5 reproduced the three observed
+counts in the estimation window.
+The four comparisons passed within four Monte Carlo standard errors.
+
+| Quantity | Expected | Simulated | Gap in standard errors |
+|---|---:|---:|---:|
+| Retained fraction | 0.02186589 | 0.02188150 | 0.151 |
+| Mean of retained R | 1.07142857 | 1.06861512 | 0.951 |
+| Fraction below the estimated 2.5th percentile | 0.025 | 0.02447273 | 0.707 |
+| Fraction below the estimated 97.5th percentile | 0.975 | 0.97532162 | 0.431 |
+
+Run `pixi run test-slow tests/test_estimation.py` to repeat the check.
