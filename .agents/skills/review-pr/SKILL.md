@@ -15,6 +15,8 @@ You must not have written any part of it. Start from a fresh session. Your task 
    - work the indexing through on a small example by hand;
    - write your own short simulation or calculation, without using the author's tests, and compare.
 5. **Check the tests.** Would they fail if the code were wrong? Change a line and see. Were any tests, tolerances or reference values weakened?
+   - If saved values in `tests/reference/` were added or changed, regenerate them as its README says. If the R packages are missing, install the pinned versions into a temporary library: create a directory, set `R_LIBS` to it, install `remotes`, then run the README's install commands. `Rscript --vanilla` uses that library too.
+   - If you can't install them or have a different R version, check the values another way and say so.
 6. **Check the rest:** scope, `docs/style.md`, `docs/names.md`, documentation. Raise style only where it breaks a written rule.
 7. **Decide.** Post one comment: the verdict, what you ran and what you found, most serious first. Say what you did not check.
 
