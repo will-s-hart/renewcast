@@ -116,6 +116,19 @@ RS
 pixi run python scripts/compare_epiestim.py "$inputs"
 ```
 
+To run both reference comparisons in pytest, point
+`RENEWCAST_EPIESTIM_INPUTS` at the directory containing the four exported
+text files. The comparison runs offline using those files and the
+committed CSVs.
+
+```sh
+RENEWCAST_EPIESTIM_INPUTS="$inputs" pixi run pytest --no-cov -s -rs tests/test_epiestim.py
+```
+
+The test prints the maximum absolute error for each dataset. With the
+variable unset, pytest reports a skip. A supplied directory missing any
+of the four files causes a failure that lists the missing files.
+
 Run `pixi run test-slow tests/test_estimation.py` for the independent
 [simulation check](specs/windowed-reproduction-number.md#simulation).
 It draws R two million times from the prior with seed 42 and retains
