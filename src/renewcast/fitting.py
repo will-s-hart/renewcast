@@ -387,9 +387,10 @@ def _custom_transmission_support(
 
 
 def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
-    # Propagate Boolean support through explicit masks and assignments.
+    # Propagate Boolean support through masks, assignments and concatenation.
     # Leave unknown expressions eligible, regardless of their initial value.
     import pytensor.tensor as pt
+    from pytensor.tensor.basic import Join
     from pytensor.tensor.elemwise import DimShuffle
     from pytensor.tensor.shape import SpecifyShape
     from pytensor.tensor.subtensor import AdvancedIncSubtensor, IncSubtensor
@@ -402,6 +403,11 @@ def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
         if (node := value.owner) is not None:
             operation = node.op
             inputs = node.inputs
+            if isinstance(operation, Join):
+                # PyTensor 3.0 passes the axis as a scalar input.
+                return operation(
+                    *(support_for(value=part) if part.ndim else part for part in inputs)
+                )
             if operation == pt.second:
                 # An all-zero multiplier can become a fill with the input shape.
                 return pt.broadcast_to(support_for(value=inputs[1]), value.shape)
