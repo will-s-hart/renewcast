@@ -171,26 +171,95 @@ def test_two_observed_onsets(fit, future_vec, case_risk, transmission_risk):
         )
 
 
+@pytest.mark.parametrize(
+    "future_reproduction_number_vec",
+    [[0.4, 1.2, 0], [0.4, 1.2, 2], [0.8] * 3, [0] * 3],
+)
+def test_two_observed_onsets_against_enumeration(
+    fit: SimpleNamespace, future_reproduction_number_vec: list[float]
+) -> None:
+    likelihood_terms = []
+    no_case_terms = []
+    no_transmission_terms = []
+    day_two, day_three, day_four = future_reproduction_number_vec
+
+    # Enumerate the Poisson totals and binomial incubation splits from
+    # docs/specs/poisson.md#two-observed-onsets. Zero day-0 infections
+    # cannot account for the single observed day-1 onset.
+    for day_zero_infections in range(1, 21):
+        day_zero_weight = (
+            math.exp(-1)
+            / math.factorial(day_zero_infections)
+            * day_zero_infections
+            * 0.25
+            * 0.75 ** (day_zero_infections - 1)
+        )
+        for day_one_infections in range(21):
+            day_one_weight = (
+                math.exp(-0.8)
+                * 0.8**day_one_infections
+                / math.factorial(day_one_infections)
+            )
+            for day_one_short_incubations in range(day_one_infections + 1):
+                pending_day_two = day_zero_infections - 1 + day_one_short_incubations
+                pending_day_three = day_one_infections - day_one_short_incubations
+                weight = (
+                    day_zero_weight
+                    * day_one_weight
+                    * math.comb(day_one_infections, day_one_short_incubations)
+                    * 0.25**day_one_short_incubations
+                    * 0.75**pending_day_three
+                )
+                likelihood_terms.append(weight)
+
+                # Each day receives half the contribution from onsets on that
+                # day and half from the previous day.
+                no_transmission_weight = (
+                    weight
+                    * math.exp(-0.5 * day_two * (1 + pending_day_two))
+                    * math.exp(-0.5 * day_three * (pending_day_two + pending_day_three))
+                    * math.exp(-0.5 * day_four * pending_day_three)
+                )
+                no_transmission_terms.append(no_transmission_weight)
+                if pending_day_two == 0 and pending_day_three == 0:
+                    no_case_terms.append(no_transmission_weight)
+
+    # The specification bounds the omitted mass below 1e-20 before
+    # conditioning. The tolerance also allows for double precision roundoff.
+    tolerance = 1e-13
+    likelihood = math.fsum(likelihood_terms)
+    assert likelihood == pytest.approx(0.25 * math.exp(-0.25), rel=0, abs=tolerance)
+
+    future_da = _path(first_day=2, values=future_reproduction_number_vec)
+    for compute_risk, no_event_terms in (
+        (compute_additional_case_risk, no_case_terms),
+        (compute_additional_transmission_risk, no_transmission_terms),
+    ):
+        expected_risk = 1 - math.fsum(no_event_terms) / likelihood
+        risk_da = compute_risk(fit=fit, future_reproduction_number=future_da)
+        assert risk_da.item() == pytest.approx(expected_risk, rel=0, abs=tolerance)
+
+
 def test_day_four_reproduction_number_affects_only_transmission_risk(
     fit: SimpleNamespace,
 ) -> None:
-    without_day_four_da = _path(first_day=2, values=[0.4, 1.2, 0])
-    with_day_four_da = _path(first_day=2, values=[0.4, 1.2, 2])
+    zero_day_four_da = _path(first_day=2, values=[0.4, 1.2, 0])
+    positive_day_four_da = _path(first_day=2, values=[0.4, 1.2, 2])
 
     xr.testing.assert_identical(
         compute_additional_case_risk(
-            fit=fit, future_reproduction_number=without_day_four_da
+            fit=fit, future_reproduction_number=zero_day_four_da
         ),
         compute_additional_case_risk(
-            fit=fit, future_reproduction_number=with_day_four_da
+            fit=fit, future_reproduction_number=positive_day_four_da
         ),
     )
     assert (
         compute_additional_transmission_risk(
-            fit=fit, future_reproduction_number=with_day_four_da
+            fit=fit, future_reproduction_number=positive_day_four_da
         ).item()
         > compute_additional_transmission_risk(
-            fit=fit, future_reproduction_number=without_day_four_da
+            fit=fit, future_reproduction_number=zero_day_four_da
         ).item()
     )
 
