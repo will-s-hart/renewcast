@@ -201,11 +201,19 @@ def test_small_positive_infectiousness_after_large_total():
     assert estimates_ds["mean"].item() == 1e20
 
 
+def test_window_start_must_be_at_least_one():
+    onset_counts_vec = [0, 0, 0]
+    estimates_ds = _estimate(onset_counts_vec=onset_counts_vec, windows=[(1, 1)])
+    assert estimates_ds.start_day.item() == estimates_ds.end_day.item() == 1
+
+    with pytest.raises(ValueError, match="1 <= start_day"):
+        _estimate(onset_counts_vec=onset_counts_vec, windows=[(0, 1)])
+
+
 @pytest.mark.parametrize(
     "windows",
     [
         [],
-        [(0, 1)],
         [(2, 1)],
         [(1, 6)],
         [(1, 2.0)],
@@ -253,9 +261,16 @@ def test_labeled_series_and_numpy_endpoints():
     )
 
 
-@pytest.mark.parametrize("serial_interval", [None, Delay(first_lag=0, pmf_vec=[0, 1])])
+@pytest.mark.parametrize(
+    "serial_interval",
+    [
+        None,
+        Delay(first_lag=0, pmf_vec=[0, 1]),
+        Delay(first_lag=0, pmf_vec=[0.5, 0.5]),
+    ],
+)
 def test_require_positive_lags(serial_interval):
-    with pytest.raises(ValueError, match="serial_interval"):
+    with pytest.raises(ValueError, match="serial_interval starting at lag 1 or later"):
         _estimate(windows=[(1, 3)], serial_interval=serial_interval)
 
 
