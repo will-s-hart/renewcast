@@ -442,6 +442,57 @@ def test_fixed_zero_in_custom_model(build, counts, day):
         )
 
 
+def test_concatenated_zero_rules_out_day_one() -> None:
+    def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
+        later = pm.LogNormal("later", shape=(n_groups, n_days - 1))
+        return pt.concatenate([pt.zeros((1, 1)), later], axis=1)
+
+    # Incubation takes at least one day, so only day 0 can supply this onset.
+    with (
+        patch.object(
+            nutpie,
+            "compile_pymc_model",
+            side_effect=AssertionError("Impossible history reached compilation"),
+        ),
+        pytest.raises(ValueError, match="day 1"),
+    ):
+        fit_model(
+            model=replace(ONSET, reproduction_number_model=build_path),
+            onset_counts_vec=[1, 1],
+            rng=default_rng(42),
+        )
+
+
+def test_concatenated_positive_first_day() -> None:
+    def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
+        later = pm.LogNormal(
+            "later", shape=(n_groups, n_days - 1), default_transform=None
+        )
+        return pt.concatenate([pt.full((1, 1), 2.0), later], axis=1)
+
+    graph = _build_model(
+        model=replace(ONSET, reproduction_number_model=build_path),
+        onset_counts_vec=np.array([1, 1]),
+    )
+    evaluate = graph.compile_logp(vars=graph.potentials)
+    # Two observed onsets in the Poisson specification. Allow log roundoff.
+    assert evaluate({"later": [[0.8]]}) == pytest.approx(log(0.25) - 0.25, abs=1e-14)
+
+
+def test_concatenated_initial_zero_allows_other_draws() -> None:
+    def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
+        parameter = pm.Normal("parameter", shape=(n_groups, 1))
+        return pt.concatenate([parameter**2, pt.ones((n_groups, n_days - 1))], axis=1)
+
+    graph = _build_model(
+        model=replace(ONSET, reproduction_number_model=build_path),
+        onset_counts_vec=np.array([1, 1]),
+    )
+    evaluate = graph.compile_logp(vars=graph.potentials)
+    assert evaluate(graph.initial_point()) == -np.inf
+    assert np.isfinite(evaluate({"parameter": [[1.0]]}))
+
+
 def test_zero_at_initial_point_allows_other_draws():
     graph = _build_model(
         model=replace(ONSET, reproduction_number_model=_build_variable_first_day),
