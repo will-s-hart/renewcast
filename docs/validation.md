@@ -315,8 +315,21 @@ history, where the change day is outside the observed range.
 Compare each period's posterior mean and sample standard deviation
 between fresh and reused fits. Divide each absolute gap by the square
 root of the sum of the squared Monte Carlo standard errors. Report
-the largest gap for each summary and period, and flag every gap above
-four combined standard errors for investigation.
+the largest gap for each summary and period. Flag every gap above four
+combined standard errors for investigation and fail the test if any
+gap exceeds six. A gap of exactly six triggers only a flag.
+
+If both methods target the same posterior and the 720 standardized
+differences behave like independent standard normal draws, about 4.5%
+of runs would flag at least one gap above four in absolute value.
+Only about one run in 700,000 would exceed six. These rates are rough
+guides to false alarms because the standard errors are estimated and
+the summaries can be correlated.
+
+Require all 480 fits to pass the [sampler checks](model.md#check-the-sampler).
+Each fit must have finite diagnostics, zero divergences after warmup,
+maximum R-hat at most 1.01 and minimum bulk and tail effective sample
+sizes of at least 400 each.
 
 Run both the full comparison and its short controls from the repository
 root.
