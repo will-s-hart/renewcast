@@ -404,7 +404,10 @@ def _possible_nonzero(*, value: TensorVariable) -> TensorVariable:
             operation = node.op
             inputs = node.inputs
             if isinstance(operation, Join):
-                return operation(*(support_for(value=part) for part in inputs))
+                # PyTensor 3.0 passes the axis as a scalar input.
+                return operation(
+                    *(support_for(value=part) if part.ndim else part for part in inputs)
+                )
             if operation == pt.second:
                 # An all-zero multiplier can become a fill with the input shape.
                 return pt.broadcast_to(support_for(value=inputs[1]), value.shape)
