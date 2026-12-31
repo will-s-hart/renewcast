@@ -21,6 +21,7 @@ def main() -> None:
         inputs=inputs,
         dataset="Flu1918",
         first_lag=1,
+        last_lag=11,
         starts=range(1, 86),
         first_count=42,
         first_infectiousness=30.199,
@@ -29,6 +30,7 @@ def main() -> None:
         inputs=inputs,
         dataset="Measles1861",
         first_lag=4,
+        last_lag=37,
         starts=range(16, 42),
         first_count=23,
         first_infectiousness=2.58639,
@@ -40,15 +42,23 @@ def _compare(
     inputs: Path,
     dataset: str,
     first_lag: int,
+    last_lag: int,
     starts: range,
     first_count: int,
     first_infectiousness: float,
 ) -> None:
     onset_counts_vec = np.loadtxt(inputs / f"{dataset}-counts.txt")
     weights_vec = np.loadtxt(inputs / f"{dataset}-weights.txt")
+    windows = [(day, day + 6) for day in starts]
+    # The final window ends on the final day of the full onset series.
+    np.testing.assert_equal(
+        onset_counts_vec.shape, (windows[-1][1] + 1,), err_msg=f"{dataset} counts"
+    )
+    np.testing.assert_equal(
+        weights_vec.shape, (last_lag + 1,), err_msg=f"{dataset} weights"
+    )
     np.testing.assert_array_equal(weights_vec[:first_lag], 0)
     serial_interval = Delay(first_lag=first_lag, pmf_vec=weights_vec[first_lag:])
-    windows = [(day, day + 6) for day in starts]
     prior = GammaPrior(mean=5, sd=5)
 
     def estimate() -> xr.Dataset:
@@ -65,7 +75,9 @@ def _compare(
         rows = list(csv.DictReader(stream))
     for endpoint in ("start_day", "end_day"):
         np.testing.assert_array_equal(
-            estimates_ds[endpoint], [int(row[endpoint]) - 1 for row in rows]
+            estimates_ds[endpoint],
+            [int(row[endpoint]) - 1 for row in rows],
+            err_msg=f"{dataset} {endpoint}",
         )
     np.testing.assert_equal(estimates_ds.window_onset_count[0].item(), first_count)
     # Allow rounding in the first seven daily lag sums.
@@ -79,7 +91,9 @@ def _compare(
         )
         actual_vec = estimates_ds[name].values
         # Eight-place CSV rounding plus 1e-11 for sums and gamma quantiles.
-        np.testing.assert_allclose(actual_vec, expected_vec, rtol=0, atol=5.01e-9)
+        np.testing.assert_allclose(
+            actual_vec, expected_vec, rtol=0, atol=5.01e-9, err_msg=f"{dataset} {name}"
+        )
         max_error = max(max_error, float(np.max(np.abs(actual_vec - expected_vec))))
     seconds = median(repeat(estimate, number=1, repeat=101))
     print(
