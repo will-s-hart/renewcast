@@ -444,8 +444,8 @@ def test_fixed_zero_in_custom_model(build, counts, day):
 
 def test_concatenated_zero_rules_out_day_one() -> None:
     def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
-        later = pm.LogNormal("later", shape=(n_groups, n_days - 1))
-        return pt.concatenate([pt.zeros((1, 1)), later], axis=1)
+        later_by_group = pm.LogNormal("later", shape=(n_groups, n_days - 1))
+        return pt.concatenate([pt.zeros((1, 1)), later_by_group], axis=1)
 
     # Incubation takes at least one day, so only day 0 can supply this onset.
     with (
@@ -465,10 +465,10 @@ def test_concatenated_zero_rules_out_day_one() -> None:
 
 def test_concatenated_positive_first_day() -> None:
     def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
-        later = pm.LogNormal(
+        later_by_group = pm.LogNormal(
             "later", shape=(n_groups, n_days - 1), default_transform=None
         )
-        return pt.concatenate([pt.full((1, 1), 2.0), later], axis=1)
+        return pt.concatenate([pt.full((1, 1), 2.0), later_by_group], axis=1)
 
     graph = _build_model(
         model=replace(ONSET, reproduction_number_model=build_path),
@@ -481,8 +481,10 @@ def test_concatenated_positive_first_day() -> None:
 
 def test_concatenated_initial_zero_allows_other_draws() -> None:
     def build_path(*, n_groups: int, n_days: int) -> pt.TensorVariable:
-        parameter = pm.Normal("parameter", shape=(n_groups, 1))
-        return pt.concatenate([parameter**2, pt.ones((n_groups, n_days - 1))], axis=1)
+        parameter_by_group = pm.Normal("parameter", shape=(n_groups, 1))
+        return pt.concatenate(
+            [parameter_by_group**2, pt.ones((n_groups, n_days - 1))], axis=1
+        )
 
     graph = _build_model(
         model=replace(ONSET, reproduction_number_model=build_path),

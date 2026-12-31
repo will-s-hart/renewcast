@@ -213,9 +213,12 @@ weekly_fit = fit_model(
 Return a finite, nonnegative tensor of shape `(n_groups, n_days)`.
 A draw that gives zero mean for a positive count has zero likelihood.
 Before sampling, the fitter checks for days when R is fixed at zero.
-For example, setting day 0 to zero with `tensor.set_subtensor` or
-multiplying R by a fixed mask that starts with zero rules out day-1
-onsets in the symptom-onset example. A zero at the initial parameter
-values alone does not rule out a day. The check cannot resolve every
-symbolic constraint, so make sure the prior allows a path that can
-explain the observations.
+In the symptom-onset example, incubation takes at least one day, so
+only an infection on day 0 can cause a day-1 onset. Fixing R at zero
+on day 0 rules out that onset, whatever R is on later days. The fitter
+recognizes this zero in a fixed mask, a `tensor.set_subtensor` assignment
+or a path built with `tensor.concatenate([tensor.zeros((1, 1)), later_by_group], axis=1)`.
+
+A zero at the initial parameter values alone does not rule out a day.
+The check cannot resolve every symbolic constraint, so make sure the
+prior allows a path that can explain the observations.
