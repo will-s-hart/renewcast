@@ -115,3 +115,77 @@ diff -u tests/reference/shifted_gamma.csv "$reference_dir/shifted_gamma.csv"
 Different platforms can vary in the last digits. The Python comparison
 uses the specification's absolute tolerance of `1e-13` with zero relative
 tolerance.
+
+# VBD serial-interval additional-case risk
+
+[Issue #62](https://github.com/will-s-hart/renewcast/issues/62) compares
+the same synthetic, fully observed onset histories and R draws in renewcast
+and VBD. The references in `test_serial_interval_case_risk_matches_vbd_draws`
+come from
+[VBD's analytical calculation](https://github.com/will-s-hart/end-of-outbreak-vbd/blob/f622ff53b30b326da9850bfe4665ba44c1cc35d0/endoutbreakvbd/additional_case_prob.py#L56-L116).
+
+Both packages number days from 0. VBD counts onsets starting on `t_calc`.
+Use `t_calc = T + 1` to match renewcast's risk strictly after the last
+observed day `T`. VBD takes weights `[0, 0.4, 0.6]` for lags 1–3.
+The test also checks renewcast's `Delay(first_lag=2, pmf_vec=[0.4, 0.6])`.
+
+The VBD onset and R arrays have time first and draw second.
+With `additional_dims="broadcast"`, VBD returns the two draws in order.
+Sample positions 0 and 1 correspond to renewcast draw labels 11 and 5,
+with R held at 0.8 and 1.5 respectively in both the history and the
+future. The offline test compares each draw to its saved VBD probability
+and independently sums the weights remaining after `T` for the single
+day-0 onset. The absolute tolerance is `1e-15` for roundoff in the short
+weighted sum and exponential, with zero relative tolerance and an exact
+zero check when all lags have elapsed.
+
+## Reproduce the VBD comparison
+
+From the renewcast repository root, fetch the pinned source and use an
+isolated environment for its imports.
+
+```sh
+reference_dir=$(mktemp -d)
+git clone --no-checkout https://github.com/will-s-hart/end-of-outbreak-vbd.git "$reference_dir/vbd" &&
+git -C "$reference_dir/vbd" switch --detach f622ff53b30b326da9850bfe4665ba44c1cc35d0 &&
+PYTHONPATH="$reference_dir/vbd" uv run --no-project --python 3.14 \
+    --with numpy==2.5.5 --with annotated-types==0.7.0 \
+    --with joblib==1.5.3 --with tqdm==4.67.3 python - <<'PY'
+import numpy as np
+from endoutbreakvbd import calc_additional_case_prob_analytical
+
+reproduction_number_samples = np.array([0.8, 1.5])
+
+for onset_counts_vec, first_future_day in (
+    ([1, 0], 2),
+    ([1, 0, 0], 3),
+    ([1, 0, 0, 0], 4),
+    ([1, 0, 0], 2),  # Deliberately start one day early.
+):
+    onset_counts_mat = np.repeat(
+        np.asarray(onset_counts_vec)[:, None], reproduction_number_samples.size, axis=1
+    )
+    risk_samples = calc_additional_case_prob_analytical(
+        incidence=onset_counts_mat,
+        rep_no_func=lambda days: np.broadcast_to(
+            reproduction_number_samples, (len(days), reproduction_number_samples.size)
+        ),
+        serial_interval_dist_vec=[0, 0.4, 0.6],
+        t_calc=first_future_day,
+        additional_dims="broadcast",
+    )
+    print(onset_counts_vec, first_future_day, risk_samples.tolist())
+PY
+```
+
+The final row shows the error from starting on day 2 for the history
+`[1, 0, 0]`. For R = 0.8, VBD returns `0.5506710358827784` instead of
+`0.38121660819385916` because it includes lag 2. The difference exceeds
+the comparison tolerance for both draws.
+
+Run the offline comparison against the first three rows with either
+lag representation.
+
+```sh
+pixi run pytest --no-cov tests/test_risk.py -k matches_vbd_draws
+```

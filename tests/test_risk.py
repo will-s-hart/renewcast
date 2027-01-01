@@ -453,6 +453,64 @@ def test_serial_interval_offset(compute_risk, serial_interval):
         compute_risk(fit=fit, future_reproduction_number=0.8)
 
 
+@pytest.mark.parametrize(
+    "serial_interval",
+    [SERIAL_INTERVAL["serial_interval"], Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6])],
+    ids=["lag-2", "lag-1-with-leading-zero"],
+)
+@pytest.mark.parametrize(
+    "onset_counts_vec, remaining_infectiousness, vbd_risk_samples",
+    [
+        ([1, 0], 0.4 + 0.6, [0.5506710358827784, 0.7768698398515702]),
+        ([1, 0, 0], 0.6, [0.38121660819385916, 0.5934303402594008]),
+        ([1, 0, 0, 0], 0.0, [0.0, 0.0]),
+    ],
+    ids=["both-lags", "last-lag", "no-lags"],
+)
+def test_serial_interval_case_risk_matches_vbd_draws(
+    serial_interval: Delay,
+    onset_counts_vec: list[int],
+    remaining_infectiousness: float,
+    vbd_risk_samples: list[float],
+) -> None:
+    # VBD inputs and reproduction commands are in tests/reference/README.md.
+    # VBD sample positions 0 and 1 map to renewcast draw labels 11 and 5.
+    reproduction_number_samples = [0.8, 1.5]
+    future_da = xr.DataArray(
+        np.asarray(reproduction_number_samples)[None, :, None],
+        dims=("chain", "draw", "group"),
+        coords={"chain": [7], "draw": [11, 5], "group": ["West"]},
+    )
+    historical_da = future_da.expand_dims(day=np.arange(len(onset_counts_vec)), axis=-1)
+    fit = _SyntheticFit(
+        model=Model(
+            reproduction_number_model=ConstantReproductionNumber(
+                prior=LognormalPrior(median=1, percentile_2_5=0.2)
+            ),
+            timing="serial_interval",
+            serial_interval=serial_interval,
+        ),
+        onset_counts_vec=np.asarray(onset_counts_vec, dtype=float),
+        posterior=historical_da.to_dataset(name="reproduction_number"),
+    )
+
+    risk_da = compute_additional_case_risk(
+        fit=fit, future_reproduction_number=future_da
+    )
+    # With a single onset on day 0, sum only lag mass strictly after T.
+    independent_risk_samples = [
+        -math.expm1(-reproduction_number * remaining_infectiousness)
+        for reproduction_number in reproduction_number_samples
+    ]
+    # Allow a few float64 rounding errors in the weighted sum and exponential.
+    # With all lags observed, require exactly zero.
+    tolerance = 1e-15 if remaining_infectiousness else 0.0
+    for expected_samples in (vbd_risk_samples, independent_risk_samples):
+        expected_da = future_da.copy(data=np.asarray(expected_samples)[None, :, None])
+        expected_da = expected_da.assign_coords(last_data_day=len(onset_counts_vec) - 1)
+        xr.testing.assert_allclose(risk_da, expected_da, rtol=0, atol=tolerance)
+
+
 @pytest.mark.parametrize("compute_risk", RISKS)
 @pytest.mark.parametrize("model", [SYMPTOM_ONSET, SERIAL_INTERVAL])
 @pytest.mark.parametrize("onset_counts_vec", [[0, 0], [1, 0, 0, 0]])
