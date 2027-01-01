@@ -20744,7 +20744,7 @@ packages:
   - arviz-stats
   - numpy
   - nutpie
-  - pymc>=6
+  - pymc>=6.5.1
   - scipy
   - xarray
   requires_python: '>=3.12'
