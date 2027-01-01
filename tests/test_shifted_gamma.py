@@ -1,8 +1,12 @@
+from functools import partial
 from math import exp, fsum
 from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
+from scipy.integrate import quad
+from scipy.stats import gamma
 
 from renewcast import Delay
 
@@ -130,6 +134,63 @@ def test_shifted_gamma_against_r_references(
             rtol=0,
             err_msg=f"{package} tail",
         )
+
+
+@pytest.mark.parametrize(
+    ("first_lag", "mean", "sd", "last_lag"), [example[:4] for example in _EXAMPLES]
+)
+def test_shifted_gamma_against_quadrature(
+    *, first_lag: int, mean: float, sd: float, last_lag: int
+) -> None:
+    delay, removed_mass = Delay.from_shifted_gamma(
+        first_lag=first_lag, mean=mean, sd=sd, last_lag=last_lag
+    )
+    n_lags = last_lag - first_lag + 1
+    assert delay.first_lag == first_lag
+    assert delay.pmf_vec.shape == (n_lags,)
+
+    raw_vec, tail = _integrate_gamma_masses(
+        unshifted_mean=mean - first_lag, sd=sd, n_lags=n_lags
+    )
+    # The specification allows 1e-13 for platform differences and roundoff.
+    np.testing.assert_allclose(
+        delay.pmf_vec * (1 - removed_mass), raw_vec, atol=1e-13, rtol=0
+    )
+    np.testing.assert_allclose(
+        delay.pmf_vec, raw_vec / fsum(raw_vec), atol=1e-13, rtol=0
+    )
+    np.testing.assert_allclose(removed_mass, tail, atol=1e-13, rtol=0)
+
+
+def _integrate_gamma_masses(
+    *, unshifted_mean: float, sd: float, n_lags: int
+) -> tuple[NDArray[np.float64], float]:
+    # Integrate each side of the triangular weight in continuous-delays.md
+    # separately, targeting a tenth of the comparison tolerance.
+    shape = (unshifted_mean / sd) ** 2
+    density = gamma(shape, scale=sd**2 / unshifted_mean).pdf
+    integrate = partial(quad, epsabs=1e-14, epsrel=0)
+
+    def integrate_side(*, start: int, peak: int) -> float:
+        def weighted_density(x: float) -> float:
+            return (1 - abs(x - peak)) * density(x)
+
+        if start == 0 and shape < 1:
+            # For incubation, x = z^4 cancels the x^(-3/4) singularity.
+            return integrate(lambda z: 4 * z**3 * weighted_density(z**4), 0, 1)[0]
+        return integrate(weighted_density, start, start + 1)[0]
+
+    raw_vec = np.empty(n_lags)
+    for lag in range(n_lags):
+        raw_vec[lag] = integrate_side(start=lag, peak=lag)
+        if lag > 0:
+            raw_vec[lag] += integrate_side(start=lag - 1, peak=lag)
+
+    # The first excluded lag has a rising weight on the final interval.
+    # Beyond that interval every duration falls past the cutoff.
+    tail = integrate_side(start=n_lags - 1, peak=n_lags)
+    tail += integrate(density, n_lags, np.inf)[0]
+    return raw_vec, tail
 
 
 @pytest.mark.parametrize("last_lag", [2, 40])
