@@ -91,6 +91,39 @@ def test_custom_reproduction_number_draw_validity(
     assert evaluate({"daily": [[value]]}) == expected
 
 
+def test_valid_custom_reproduction_number_path() -> None:
+    onset_counts_vec = np.array([1, 0, 1])
+    reproduction_number_vec = np.ones(3)
+    expected = _daily_sum(
+        model=ONSET,
+        onset_counts_vec=onset_counts_vec,
+        reproduction_number_vec=reproduction_number_vec,
+    )
+    evaluate = _data_log_likelihood(model=ONSET, onset_counts_vec=onset_counts_vec)
+    # Allow roundoff from reordering the short sums and evaluating log-factorials.
+    assert evaluate({"daily": reproduction_number_vec[None, :]}) == pytest.approx(
+        expected, abs=1e-13, rel=0
+    )
+
+
+@pytest.mark.parametrize(
+    "reproduction_number_vec",
+    [
+        [-0.1, 1.0, 1.0],
+        [1.0, -0.1, 1.0],
+        [1.0, 1.0, -0.1],
+        [1.0, 1.0, np.nan],
+    ],
+    ids=["negative-day-0", "negative-day-1", "negative-day-2", "nan-day-2"],
+)
+def test_one_invalid_day_rejects_custom_reproduction_number_path(
+    *, reproduction_number_vec: list[float]
+) -> None:
+    # The minimum incubation lag is one day, so day 2 cannot affect observed onsets.
+    evaluate = _data_log_likelihood(model=ONSET, onset_counts_vec=[1, 0, 1])
+    assert evaluate({"daily": [reproduction_number_vec]}) == -np.inf
+
+
 @pytest.mark.parametrize("model", [SERIAL, PADDED])
 def test_each_zero_day_contributes(model):
     totals = [
