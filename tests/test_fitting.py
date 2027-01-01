@@ -1,4 +1,5 @@
 import ctypes
+import warnings
 from dataclasses import replace
 from functools import partial
 from math import lgamma, log
@@ -29,7 +30,7 @@ from renewcast import (
     fit_model,
     simulate_outbreak,
 )
-from renewcast.fitting import _build_model
+from renewcast.fitting import _build_model, _diagnose
 
 PRIOR = LognormalPrior(median=1.0, percentile_2_5=0.2)
 CONSTANT = ConstantReproductionNumber(prior=PRIOR)
@@ -55,7 +56,7 @@ _REFIT_DRAWS = 4000
 def _data_log_likelihood(*, model, onset_counts_vec):
     # Independent parameters let us test arbitrary paths, including zero R.
     def build_daily(*, n_days, n_groups):
-        return pm.HalfNormal("daily", shape=(n_groups, n_days), default_transform=None)
+        return pm.Normal("daily", shape=(n_groups, n_days))
 
     graph = _build_model(
         model=replace(model, reproduction_number_model=build_daily),
@@ -75,6 +76,19 @@ def test_infection_day_and_zero_likelihood():
             np.log(0.25) - 0.25, abs=1e-14
         )
     assert evaluate({"daily": [[0.0, 1.0]]}) == -np.inf
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(0.0, 0.0), (1.0, 0.0), (-1.0, -np.inf), (np.inf, -np.inf), (np.nan, -np.inf)],
+    ids=["zero", "positive", "negative", "infinite", "nan"],
+)
+def test_custom_reproduction_number_draw_validity(
+    *, value: float, expected: float
+) -> None:
+    # Day 0 is conditioned on and the compiled potentials exclude the prior.
+    evaluate = _data_log_likelihood(model=ONSET, onset_counts_vec=[1])
+    assert evaluate({"daily": [[value]]}) == expected
 
 
 @pytest.mark.parametrize("model", [SERIAL, PADDED])
@@ -249,6 +263,18 @@ def test_guide_fit(model):
     assert np.isfinite(fit.diagnostics_ds.to_dataarray()).all()
 
 
+def test_fit_model_uses_supplied_generator() -> None:
+    counts = [1, 0, 1, 2, 0, 1]
+    first, repeated, different = (
+        fit_model(
+            model=SERIAL, onset_counts_vec=counts, rng=default_rng(seed)
+        ).posterior["reproduction_number"]
+        for seed in (42, 42, 43)
+    )
+    xr.testing.assert_identical(first, repeated)
+    assert not np.array_equal(first.values, different.values)
+
+
 def test_piecewise_prior_and_change_day():
     piecewise = PiecewiseReproductionNumber(
         change_days_vec=(2,), priors=(PRIOR, LognormalPrior(median=3, percentile_2_5=1))
@@ -333,6 +359,51 @@ def test_warn_at_call_site_on_disagreeing_chains(*, reuse_compilation: bool) -> 
     assert warning.lineno == call_line
     assert fit.diagnostics_ds.max_r_hat > 1.01
     assert fit.diagnostics_ds.min_bulk_effective_sample_size < 400
+
+
+@pytest.mark.parametrize(
+    ("r_hat", "bulk", "tail", "n_divergences", "warns"),
+    [
+        pytest.param(1.01, 400.0, 400.0, 0, False, id="passing-boundaries"),
+        pytest.param(1.01, 400.0, 400.0, 1, True, id="divergence"),
+        pytest.param(1.011, 400.0, 400.0, 0, True, id="r-hat"),
+        pytest.param(1.01, 399.0, 400.0, 0, True, id="bulk-ess"),
+        pytest.param(1.01, 400.0, 399.0, 0, True, id="tail-ess"),
+    ],
+)
+def test_convergence_warning_thresholds(
+    *, r_hat: float, bulk: float, tail: float, n_divergences: int, warns: bool
+) -> None:
+    # Supply exact ArviZ results so each warning has a single cause.
+    effective_sample_sizes = {"bulk": bulk, "tail": tail}
+    with (
+        patch.object(stats, "rhat", return_value=xr.Dataset({"parameter": r_hat})),
+        patch.object(
+            stats,
+            "ess",
+            side_effect=lambda posterior, *, method: xr.Dataset(
+                {"parameter": effective_sample_sizes[method]}
+            ),
+        ),
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always", RuntimeWarning)
+        diagnostics_ds = _diagnose(posterior=xr.Dataset(), n_divergences=n_divergences)
+
+    assert [warning.category for warning in caught] == (
+        [RuntimeWarning] if warns else []
+    )
+    xr.testing.assert_identical(
+        diagnostics_ds,
+        xr.Dataset(
+            {
+                "max_r_hat": r_hat,
+                "min_bulk_effective_sample_size": bulk,
+                "min_tail_effective_sample_size": tail,
+                "n_divergences": n_divergences,
+            }
+        ),
+    )
 
 
 @pytest.mark.parametrize("days", [(), (0,), (-1,), (2, 1), (2, 2), (True,), (1.5,)])
