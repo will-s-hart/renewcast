@@ -1,9 +1,10 @@
 # Validation
 
-On 2026-12-31, `pixi run check` and `pixi run test-slow` passed on
-[`b85590f`](https://github.com/will-s-hart/renewcast/commit/b85590ff39531e35d86fba06bda169da0bd779f3).
-The standard suite passed 454 tests with 100% line coverage, and all 41
-slow test cases passed.
+On 2027-01-01, `pixi run check` and `pixi run test-slow` passed on
+[`07b785c`](https://github.com/will-s-hart/renewcast/commit/07b785c77761ef02685fe3a7e559c43956b18520).
+The standard suite passed 476 tests with 100% line coverage. The
+[EpiEstim comparison](#pinned-epiestim-estimates) skipped by default and
+passed separately with its inputs supplied. All 41 slow test cases passed.
 
 ## Poisson simulation
 
@@ -258,6 +259,20 @@ The largest difference was 1.86 standard errors, for further onsets
 in direct continuations of `[1, 0]` with zero future R. Every
 zero-risk comparison had exactly zero events.
 
+### Independent enumeration of both risks
+
+On 2027-01-01, the four deterministic cases in
+`test_two_observed_onsets_against_enumeration` passed for the
+[two-onset example](specs/poisson.md#two-observed-onsets). The check
+enumerates the two daily infection totals through 20 and all relevant
+incubation splits. The likelihood and all eight risk comparisons passed
+at absolute tolerance `1e-13` with zero relative tolerance. The separate
+day-4 check confirmed that changing only R on day 4 from 0 to 2 preserved
+the case risk exactly and increased the transmission risk.
+
+Run `pixi run pytest --no-cov tests/test_risk.py -k 'against_enumeration or day_four'`
+to repeat the five cases.
+
 ## Poisson daily refits
 
 The standard suite's `test_daily_refits` passed for symptom-onset and
@@ -340,6 +355,12 @@ pixi run pytest --no-cov tests/test_fitting.py -k 'refit_trailing_zero or refit_
 ```
 
 ### Recorded refit results
+
+On 2027-01-01, all 480 fits passed the sampler limits above. The
+largest posterior gap was 3.4824 combined Monte Carlo standard errors,
+for the mean of the second serial-interval period on day 66. None
+exceeded the flag threshold of four. Both sets of results below
+reproduced to the displayed precision.
 
 The locked environment used Python 3.14.11, NumPy 2.5.5, SciPy 1.18.1,
 PyMC 6.5.1, PyTensor 3.4.1, nutpie 0.16.11, Numba 0.68.1,
@@ -519,3 +540,19 @@ The four comparisons passed within four Monte Carlo standard errors.
 | Fraction below the estimated 97.5th percentile | 0.975 | 0.97532162 | 0.431 |
 
 Run `pixi run test-slow tests/test_estimation.py` to repeat the check.
+
+### Pinned EpiEstim estimates
+
+On 2027-01-01, the pytest comparison in `tests/test_epiestim.py` passed
+using inputs exported from EpiEstim 2.2-5 with R 4.5.2. All window
+endpoints matched exactly. The 444 posterior summaries passed at absolute
+tolerance `5.01e-9` with zero relative tolerance.
+
+| Dataset | Windows | Maximum absolute error |
+|---|---:|---:|
+| Flu1918 | 85 | `4.9874619e-9` |
+| Measles1861 | 26 | `4.967816e-9` |
+
+The comparison is deterministic. Use the
+[input export and pytest commands](estimation.md#reproduce-the-epiestim-comparison)
+to repeat it.
