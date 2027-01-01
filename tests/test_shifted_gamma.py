@@ -216,6 +216,34 @@ def test_shifted_gamma_rejects_subnormal_retained_mass():
         Delay.from_shifted_gamma(first_lag=0, mean=21.8, sd=1, last_lag=1)
 
 
+# Both references use base R 4.5.2 integrate (abs.tol=1e-24, rel.tol=1e-12)
+# with shape=mean^2 and scale=1/mean. Allow 1e-9 relative error for
+# integration and rounding at day boundaries.
+def test_narrow_gamma_upper_tail_at_shape_10000() -> None:
+    # Integrate (x - 108) * dgamma(x, ...) over [108, 109], then add
+    # pgamma(109, ..., lower.tail=FALSE). An absolute tolerance could hide zero.
+    _, removed_mass = Delay.from_shifted_gamma(
+        first_lag=0, mean=100, sd=1, last_lag=108
+    )
+    assert removed_mass == pytest.approx(4.070577584013e-16, rel=1e-9, abs=0)
+
+
+def test_narrow_gamma_lower_tail_through_day_2999() -> None:
+    # Average pgamma(3000 - u, ...) over u in [0, 1] for the retained mass.
+    # Integrate (1 - abs(x - 2998)) * dgamma(x, ...) over [2997, 2999],
+    # splitting at 2998, then divide by that mass to condition on the cutoff.
+    delay, removed_mass = Delay.from_shifted_gamma(
+        first_lag=0, mean=3004.6, sd=1, last_lag=2999
+    )
+    # Only the subtraction near one needs a float64 rounding allowance.
+    assert 1 - removed_mass == pytest.approx(
+        4.166414267672e-7, rel=1e-9, abs=np.finfo(float).eps
+    )
+    assert delay.compute_probability(lag=2998) == pytest.approx(
+        0.004233550631654, rel=1e-9, abs=0
+    )
+
+
 def test_narrow_gamma_mass_at_and_before_cutoff():
     # Base R integrate with abs.tol=1e-22 on each side of lag 9, using
     # (1 - abs(x - 9)) * dgamma(x, (mean/sd)^2, scale=sd^2/mean).
