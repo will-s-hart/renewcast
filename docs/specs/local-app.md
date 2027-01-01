@@ -2,8 +2,10 @@
 
 ## Recommendation for [issue #38](https://github.com/will-s-hart/renewcast/issues/38)
 
-Use Shiny for Python (Core) and Matplotlib. Give one analyst a local
-browser page with one series of daily symptom onsets and two actions.
+Build the local app in **Dash with Plotly**. Start with a pilot for one
+analyst and one series of daily symptom onsets. Design it to run the
+best validated model for the question even when fitting takes minutes.
+Give the pilot two independent actions.
 
 - **Estimate R over windows** for a quick view of how transmission has
   changed. Use a fixed serial interval.
@@ -11,12 +13,19 @@ browser page with one series of daily symptom onsets and two actions.
   last observed day. Fit a symptom-onset model once, then let the analyst
   change future R without fitting again.
 
-Either action works on its own. Overlapping windows share observations.
-Their estimates cannot supply the joint draws for the symptom-onset fit.
+Overlapping windows share observations. Their estimates cannot supply
+the joint draws for the symptom-onset fit. Keep the quick estimate
+available while a fit runs. Never substitute it for a slow or failed fit.
 
-Only a maintainer merge approves this scope. There is no seven-day default.
+Dash handles Plotly selections directly and can update linked views
+in the browser while a fit runs. Shiny offers similar views and simpler
+session management. The [choice](#library-choice) turns on how often
+analysts will move between the data, estimates and competing scenarios.
+
+Only a maintainer merge approves the pilot. There is no seven-day default.
 The app is [outside 0.1](../roadmap.md#outside-01) with no release target.
-The installation commands and controls below are proposed.
+The controls and commands below are proposals. Later model support is a
+design goal. Implementation and hosting are outside this proposal.
 
 ## Try one series
 
@@ -68,8 +77,11 @@ to one onset. R applies on the day of infection.
 The [likelihood](poisson.md#integrate-out-infection-counts) uses every
 day from 1 through $T$. A zero contributes information when onsets
 were possible. A positive count with no possible source stops the fit
-at the first such day. With only day 0 or all counts zero, flag that
-the data give no information on R.
+at the first such day. For a valid history, if no local onset was
+possible on any observed day, show **The data have not updated R** with
+the estimate, risks and download. Explain that any dependence on fitted
+R then comes entirely from the prior. This can happen even with onsets
+on day 0 and good sampler diagnostics.
 
 Show the posterior mean R and central 95% credible interval, about
 **0.92 (0.31–1.97)** in one run. This is a single estimate for the
@@ -135,6 +147,23 @@ Days 3–5 contain two onsets and total infectiousness 2.375. Mean R is
 on both sides of 1 remain plausible. The window, prior and timing
 assumptions differ from the fit for risk.
 
+## What the analyst sees
+
+Keep the last complete day and onset total above both analyses. Put
+the active controls beside the results on a wide screen and above them
+on a narrow one. Keep units, assumptions and warnings next to the
+numbers they qualify. Two interactions matter even in the pilot.
+
+- **Inspect a window.** Select the point ending on day 5 or choose its
+  table row by keyboard. Highlight days 3–5 on the onset bars and show
+  both totals. Leave earlier parents visible. Selecting a window must
+  leave the cutoff and the full fit alone.
+- **Explain a risk.** Keep the fitted model, diagnostic status and
+  future R visible above two labeled rows with intervals on a common
+  0–100% scale. At zero future R the analyst should see why a 52.3%
+  chance of another onset can coexist with zero chance of another
+  infection. Show the explanation without requiring color or hover.
+
 ## Why this interface
 
 The [original request](https://github.com/will-s-hart/renewcast/issues/32)
@@ -149,20 +178,39 @@ No third-party app was run or its code reused.
 
 ### Library choice
 
-All three options can call renewcast directly. The main design
-question is how to keep the page responsive during a fit.
+Compare the same [Plotly](https://pypi.org/project/plotly/) charts
+(MIT) in both frameworks. Both allow local CSS. The earlier R apps
+inform the workflow. Their choice of framework saves us no Python work.
 
-| Python option | Installation and plots | Handling a fit and maintaining the app |
+| Task | [Dash](https://pypi.org/project/dash/) (MIT) | [Shiny for Python Core](https://pypi.org/project/shiny/) (MIT) |
 |---|---|---|
-| [Shiny Core](https://pypi.org/project/shiny/) (MIT) | Install `shiny` and [Matplotlib](https://matplotlib.org/stable/project/license.html) (PSF-based license). [Render figures](https://shiny.posit.co/py/api/core/render.plot.html) beside accessible tables. | Explicit button events and [background tasks](https://shiny.posit.co/py/docs/nonblocking.html) separate edits from sampling. We must manage a worker process and its shutdown. |
-| [Streamlit](https://pypi.org/project/streamlit/) (Apache-2.0) | Install `streamlit` and Matplotlib for [the same plots](https://docs.streamlit.io/develop/api-reference/charts/st.pyplot). | [Forms](https://docs.streamlit.io/develop/concepts/architecture/forms) make a short input page easy. Across script reruns we would need to track submitted values separately from edits, manage fit state and disable [usage statistics](https://docs.streamlit.io/develop/api-reference/configuration/config.toml). |
-| [Dash](https://pypi.org/project/dash/) (MIT) | Install `dash` for interactive Plotly charts. | Linked charts could help compare many scenarios. Its documented local [background callback](https://dash.plotly.com/background-callbacks) option adds DiskCache and writes results to disk, bringing cleanup work for sensitive data. |
+| Inspect the data | [Graph events](https://dash.plotly.com/interactive-graphing) expose clicks, selections and zoom. A [browser callback](https://dash.plotly.com/clientside-callbacks) can highlight days without a round trip. We design the [layout and styles](https://dash.plotly.com/external-resources). | Start with cards and a sidebar, then [customize the theme](https://shiny.posit.co/py/docs/ui-customize.html). [Plotly events](https://shiny.posit.co/py/components/outputs/plot-plotly/) can drive the same selection through [shinywidgets](https://pypi.org/project/shinywidgets/) (MIT). |
+| Add models and scenarios | [Pattern matching](https://dash.plotly.com/pattern-matching-callbacks) lets one callback handle a variable number of scenario rows. Keep their identifiers stable when a row is removed. | [Modules](https://shiny.posit.co/py/docs/module-communication.html) group controls with their outputs and can share a reactive fit. Check that editing a scenario invalidates only its results. |
+| Run a long fit | Submit on a [button click](https://dash.plotly.com/basic-callbacks) and [poll](https://dash.plotly.com/live-updates) the local worker. With [stateless callbacks](https://dash.plotly.com/sharing-data-between-callbacks) we must manage ownership and expiry ourselves. | An [extended task](https://shiny.posit.co/py/docs/nonblocking.html) can await a process. The [session](https://shiny.posit.co/py/api/core/Session.html) can hold the fit and register cleanup on disconnect. We still need to stop the computation. |
 
-Choose Shiny for explicit control over when work starts and for an
-in-memory fit per session. Static plots and labeled tables suffice for
-one series. Revisit Dash if linked views become central, or Streamlit
-for a window-only tool. Verify dependency licenses and supported Python
-versions again when packaging.
+For a form and one fit per session, Shiny's session management would
+weigh more. In routine use we expect analysts to inspect many windows
+and compare scenarios on the same screen. Dash lets us connect these
+views without an extra widget library. We would isolate sampling in a
+separate process in either design, so that process can hold the fit too.
+With Dash we take on more work to lay out the page and track which tab
+owns each job. Reconsider Shiny if the pilot cannot reliably isolate
+tabs and release abandoned fits.
+
+[Streamlit](https://pypi.org/project/streamlit/) (Apache-2.0) also
+supports [Plotly](https://docs.streamlit.io/develop/api-reference/charts/st.plotly_chart)
+and [periodic updates](https://docs.streamlit.io/develop/api-reference/execution-flow/st.fragment).
+It suits a small estimator, but [forms](https://docs.streamlit.io/develop/concepts/architecture/forms)
+send edits only on submission. Clearing stale results immediately across
+several views would take extra coordination.
+
+**Dependency check.** Resolving wheels for the [base requirements](https://github.com/will-s-hart/renewcast/blob/c25d3b66b6fdc07dadf0430dcf0f85d5c8c398a6/pyproject.toml)
+gave 40 distributions. With Plotly 7.3.0, Dash 4.5.2 added 26, Shiny
+1.11.0 with `shinywidgets[plotly]` 1.1.0 added 46–47 and Streamlit
+1.69.0 added 28. Only Streamlit changed a base version (PyArrow 27.0.0
+to 26.0.1). This snapshot used `uv pip compile` with wheels only for
+Python 3.12 and 3.14 on all four project platforms. Installation, launch
+and usability still need testing. Recheck licenses when packaging.
 
 ### Local use and response time
 
@@ -176,9 +224,9 @@ python -m pip install "renewcast[app]"
 python -m renewcast.app
 ```
 
-[Launch the browser](https://shiny.posit.co/py/api/core/run_app.html)
-and print the loopback address as a fallback. Bind only to loopback,
-serve assets locally, disable telemetry and keep counts and results
+Open the browser and print the loopback address as a fallback. Bind
+only to loopback, serve assets locally, disable debugging, automatic
+reloads, telemetry and external version checks. Keep counts and results
 out of logs, shared caches and persistent app storage. Offer an explicit
 CSV download per analysis with the settings, cutoff, package version,
 seed and diagnostics where applicable. Explain that the user keeps the
@@ -192,15 +240,64 @@ retained draws per chain. The other timings are medians of 101 calls
 after one warmup. These measure package calls on the example and exclude
 the interface.
 
-- Start a Shiny extended task only on **Fit for risk**. Run the fit
-  in a separate process so sampling leaves the page responsive. Show
-  elapsed time, prevent duplicate fits and stop the worker on shutdown.
-- Keep the checked inputs with each result. Data edits invalidate both
-  analyses, window edits only the windows, and fit edits the fit and
-  risks. Clear future choices on a new fit. Scenario edits clear both
-  risks but keep the fit. Discard late results for superseded inputs.
-- Defer date parsing, file imports, other models, daily refits and
-  time-varying future paths.
+### Keep slow fits independent of the page
+
+Use one local web server. Its callbacks submit work, read status and
+request results. Dash's built-in [background callbacks](https://dash.plotly.com/background-callbacks)
+offer DiskCache, which stores results on disk, or Celery, which needs
+a broker. Avoid both for local use. Have the launcher manage the
+following work in memory with ordinary Python processes.
+
+1. On **Fit for risk**, send a copy of the checked inputs to a separate
+   process. Run one sampler at a time across tabs and limit the number
+   of fits held in memory. Show a busy message at capacity. Keep window
+   estimates available. Show elapsed time and any progress the sampler
+   reports. Offer **Cancel** and report failures with a way to retry.
+2. Keep the `Fit` in the worker for scenario calculations. Return only
+   summaries, diagnostics and warnings to the page. Give each tab a
+   private identifier in [memory](https://dash.plotly.com/dash-core-components/store).
+   Have the launcher check job ownership on every request, including
+   cancellation. Match each reply to the tab's current input version
+   before display or download. Keep posterior draws out of the browser.
+3. Data edits clear both analyses, window edits only the windows and fit
+   edits the fit and risks. Reset the future choice on a new fit.
+   Scenario edits clear both risks but keep the fit. Reject late replies
+   even if the analyst has since changed a setting back.
+4. On cancellation, invalidate the request immediately. Stop and reap
+   its worker before accepting a replacement fit. Release the fit after
+   a stated period without contact from the tab. Continue status checks
+   during long fits even when the analyst is idle. Explain when a reload
+   or expiry will lose work. Stop all workers on shutdown.
+
+## From the pilot to routine local use
+
+Keep the model calculations in renewcast. The app should offer the best
+validated options for the data and question, including slower fits. For
+each model show the required observations, assumptions, available risks,
+diagnostics and expected computing cost. Explain unavailable choices.
+
+- **First extension.** Allow a change in R on a specified infection day
+  and show the fitted path with uncertainty. Compare explicit future
+  scenarios side by side on the same fit. Label every row with the model
+  and cutoff. For daily updates pass the complete revised series to
+  [`ModelFitter`](../model.md#refit-as-each-day-arrives) where supported.
+  Reuse compilation for unchanged models, draw fresh chains and repeat
+  diagnostics. Changing the delays, priors or periods needs a new fitter.
+  Test a change on day 3 with independent priors using the example
+  settings. Fit the six days, then append three observed zeros and refit.
+  Check both sets of draws with the direct risk calls below. The new
+  results must refer to day 8 and give zero for both risks.
+- **As models become available.** An analyst with incomplete reporting
+  should be able to choose an appropriate reporting model. For variation
+  between people, offer the corresponding symptom-onset model. Expose
+  each combination only after checking it against the package, including
+  [limits on risk calculations](../roadmap.md#why-one-definition-is-enough).
+  Distinguish uncertainty in fitted risks from simulation error.
+- **Before routine use.** Repeat an analysis from its input and exported
+  settings. Measure elapsed time and peak memory on representative series,
+  including the slowest supported fit. Test interruption and recovery
+  before relying on it for daily updates. Defer date parsing, file imports
+  and time-varying future paths beyond the pilot.
 
 ## Checks before accepting an app
 
@@ -285,6 +382,18 @@ needed for pending onsets.
   warnings. Append three observed zeros and refit. Require $T=8$ and
   both risks exactly zero. Count fit calls while changing scenarios
   and check that stale results cannot be displayed or downloaded.
+- Check the prior warning separately from convergence. For this constant
+  R model, a valid history leaves the prior unchanged exactly when all
+  expected onsets on days 1 through $T$ at R = 1 are zero. Each mean
+  scales with R, so those zeros are certain for every R. Any positive
+  mean makes the likelihood tend to zero as R grows. With an initial
+  onset, check the earliest possible local onset by adding the first
+  **positive-mass** lags of the two delays. Include day 0 alone, all
+  zeros and the [delayed example](https://github.com/will-s-hart/renewcast/issues/117).
+  Use `[2, 0, 0]` and move incubation to lags 4 and 5. Require the
+  warning even with passing diagnostics. It remains through a zero on
+  day 3. A zero on day 4 clears it because either parent could then
+  have caused an onset. A positive count on day 2 must fail instead.
 
 ### Test installation and use
 
@@ -294,9 +403,19 @@ the base import and estimator, helpful launch instructions when the
 extra is missing, and dependency consistency with `python -m pip check`.
 
 With external network access blocked after installation, start the app
-and use [Playwright](https://shiny.posit.co/py/docs/end-to-end-testing.html)
-to complete both analyses and download the results. Check for attempted
-external requests, session isolation in two tabs, a responsive page
-during fitting, recovery after a bad row, and clean shutdown and restart.
-Have a new user follow only the installation guide, navigate by keyboard
-and explain the two risks at zero future R using the table alone.
+and use [Playwright](https://playwright.dev/python/docs/intro) to complete
+both analyses and download the results. Check for attempted external
+requests and recovery after a bad row. Repeat at a narrow width.
+
+- Hold a worker at a known point until the test releases it. While it
+  waits, inspect a window, see elapsed time advance and try a duplicate
+  fit. Cancel and retry. Deliver the old reply last and check both the
+  display and download against the new inputs. Simulate a worker crash.
+- Open two tabs with different data. Check that neither can read,
+  cancel or download the other's work. Close one tab, advance past its
+  expiry and check that its worker and results are gone. Stop the app
+  mid-fit and require no surviving workers or old results on restart.
+- Have a new user follow only the installation guide, navigate by
+  keyboard, locate days 3–5 from the estimate, identify which model
+  supplied the risks and explain both risks at zero future R. Repeat
+  with the delayed example and ask what the data taught them about R.
