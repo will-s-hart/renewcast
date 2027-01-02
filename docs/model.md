@@ -80,10 +80,29 @@ group has index 0 and days run from 0 to 5. To ask about
 [further onsets or infections](risk.md), pass the fit and a choice of
 future R to either risk function.
 
-Negative, fractional or missing counts raise an error. The fitter reports
-the first positive count with no possible source. For example, the serial
-interval above rules out onsets on day 1 even with a positive day-0 count.
-With only day 0 or all counts zero, the data give no information about R.
+Negative, fractional or missing counts raise an error. The fitter also
+rejects a positive count on any day after day 0 when a local onset is
+impossible. A zero on such a day is certain for every R and leaves the
+likelihood unchanged. On a day when a local onset is possible, an observed
+zero is less likely at higher constant R.
+
+With only day 0 or all counts zero, the posterior for constant R equals
+its prior. This also happens with positive day-0 counts if the series ends
+before the first possible local onset. The sampler checks can pass because
+they assess how well the chains sampled the posterior, even when that
+posterior is just the prior.
+
+- With symptom-onset timing, take counts `[2, 0, 0]`, transmission
+  probabilities `[0.5, 0.5]` at lags 0 and 1, and incubation probabilities
+  `[0.25, 0.75]` at lags 4 and 5. The two initial cases can infect others
+  on days 0 and 1. The earliest local onset is on day 4, from an infection
+  on day 0 after four days of incubation. The observed zeros through day 2
+  leave the prior unchanged, as would a zero on day 3. A zero on day 4
+  gives more support to lower R values.
+- With the serial interval above, one day-0 onset can directly cause a
+  local onset only on day 2 or 3. A zero on day 1 leaves the prior unchanged.
+  A positive count on day 1 is impossible, and a zero on day 2 gives more
+  support to lower R values.
 
 ### Supply labeled days
 
