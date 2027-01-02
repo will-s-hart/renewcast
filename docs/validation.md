@@ -1,8 +1,8 @@
 # Validation
 
-On 2027-01-01, `pixi run check` and `pixi run test-slow` passed on
-[`07b785c`](https://github.com/will-s-hart/renewcast/commit/07b785c77761ef02685fe3a7e559c43956b18520).
-The standard suite passed 476 tests with 100% line coverage. The
+On 2027-01-02, `pixi run check` and `pixi run test-slow` passed on
+[`a8a9faa`](https://github.com/will-s-hart/renewcast/commit/a8a9faa66768066730d58750323a79ad1a054924).
+The standard suite passed 504 tests with 100% line coverage. The
 [EpiEstim comparison](#pinned-epiestim-estimates) skipped by default and
 passed separately with its inputs supplied. All 41 slow test cases passed.
 
@@ -273,6 +273,22 @@ the case risk exactly and increased the transmission risk.
 Run `pixi run pytest --no-cov tests/test_risk.py -k 'against_enumeration or day_four'`
 to repeat the five cases.
 
+### Matched serial-interval draws from VBD
+
+On 2027-01-02, all six deterministic cases in
+`test_serial_interval_case_risk_matches_vbd_draws` passed against the
+[pinned VBD results](https://github.com/will-s-hart/renewcast/blob/a8a9faa66768066730d58750323a79ad1a054924/tests/reference/README.md#vbd-serial-interval-additional-case-risk)
+and an independent sum of remaining lag weights. The three histories start
+with one onset and end with one, two or three observed zeros. Each uses
+fixed R draws of 0.8 and 1.5 with lag weights `[0.4, 0.6]` from day 2
+and the equivalent lag-1 representation with a leading zero.
+The probabilities agreed draw by draw within `1e-15` absolute tolerance
+with zero relative tolerance. Both draws gave exactly zero risk once all
+lags had elapsed.
+
+Run `pixi run pytest --no-cov tests/test_risk.py -k matches_vbd_draws`
+to repeat it.
+
 ## Poisson daily refits
 
 The standard suite's `test_daily_refits` passed for symptom-onset and
@@ -396,6 +412,12 @@ standard errors and the last observed day where it occurred.
 | Symptom onset | 2 | 1 | 2.4615 (30) | 2.9422 (16) |
 | Symptom onset | 2 | 2 | 2.5700 (16) | 2.4513 (43) |
 
+On 2027-01-02, all 480 fits again met the sampler limits and the four
+reused sequences each compiled once. All 720 posterior gaps stayed below
+four combined Monte Carlo standard errors. The largest was 3.4824 for
+the mean of the second serial-interval period on day 66. The largest
+absolute log likelihood error was `1.42e-13` against the `1e-10` tolerance.
+
 ## Recovery of constant R
 
 The slow calibration test uses 100 independent outbreaks per timing,
@@ -470,6 +492,14 @@ The shifted rank test rejected and saved its ranks, generating values,
 counts, and diagnostics in `rank-failure.npz` in pytest's temporary
 directory.
 
+On 2027-01-02, the symptom-onset ranks were `[25, 21, 15, 21, 18]`
+($p=0.591833$) and the serial-interval ranks were `[22, 19, 21, 24, 14]`
+($p=0.574697$). With seeds 11 and 12 respectively, both passed the
+`0.005` threshold.
+All 200 fits met the sampler limits, with maximum R-hat of 1.00552,
+minimum bulk effective sample size of 1268.23 and minimum tail
+effective sample size of 1857.27. There were zero divergences.
+
 To reproduce the lag shift, copy the test to a temporary file and set
 the serial interval's last data day to 2. Add
 `from dataclasses import replace` and change `model=model` in the
@@ -506,6 +536,33 @@ the removed probability with first lag 1, mean 2.6, standard deviation
 1.5, and last lag 6.
 
 Run `pixi run test-slow tests/test_shifted_gamma.py` to repeat the check.
+
+### Direct density integration
+
+On 2027-01-02, all four deterministic cases in
+`test_shifted_gamma_against_quadrature` passed. The test integrates the
+weighted gamma density for the
+[worked examples](specs/continuous-delays.md#independent-integration-and-simulation).
+Lag offsets and vector lengths matched exactly. The maximum absolute
+differences were `3.03e-15` across the 19 uncut probabilities, `3.14e-15`
+across the 19 conditioned probabilities and `9.09e-16` across the four
+removed probabilities. All passed at `1e-13` absolute tolerance with
+zero relative tolerance.
+
+### Narrow gamma tails against base R
+
+On 2027-01-02, both narrow-tail cases added in
+[#121](https://github.com/will-s-hart/renewcast/pull/121) passed against
+deterministic base R 4.5.2 references. Both used first lag 0 and standard
+deviation 1. With mean 100 and a cutoff at day 108, the removed mass was
+`4.070577584013e-16`. With mean 3004.6 and a cutoff at day 2999, the
+retained mass was `4.166414268036e-7` and the conditioned mass on day 2998
+was `0.004233550631654`. The relative tolerance was `1e-9`, with absolute
+tolerance of one float64 epsilon for recovering the retained mass by
+subtraction and zero absolute tolerance for the other two comparisons.
+
+Run `pixi run pytest --no-cov tests/test_shifted_gamma.py -k 'against_quadrature or upper_tail_at_shape or lower_tail_through_day'`
+to repeat the six cases.
 
 ### Pinned R references
 
