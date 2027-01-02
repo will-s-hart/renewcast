@@ -470,8 +470,8 @@ error can be detected by the rank check at the same threshold.
 
 ### Recorded run
 
-Run `pixi run test-slow -s tests/test_parameter_recovery.py` to repeat
-the two checks and print the rank counts and diagnostics. The run on
+Run `pixi run test-slow -s tests/test_parameter_recovery.py -k constant`
+to print both constant-R rank histograms and diagnostics. The run on
 2026-12-28 used Python 3.14.11, NumPy 2.5.5, SciPy 1.18.1, PyMC 6.5.1,
 and nutpie 0.16.11. Rank counts and diagnostics can differ slightly
 between runs. Use the convergence and rank thresholds above to judge
@@ -501,21 +501,102 @@ minimum bulk effective sample size of 1268.23 and minimum tail
 effective sample size of 1857.27. There were zero divergences.
 
 To reproduce the lag shift, copy the test to a temporary file and set
-the serial interval's last data day to 2. Add
-`from dataclasses import replace` and change `model=model` in the
-`fit_model` call to
+the last data day to 2 in the constant-R serial-interval test. Change
+`model=model` in the `fit_model` call to
 `model=replace(model, serial_interval=Delay(first_lag=1, pmf_vec=[0.4, 0.6]))`.
 Leave the simulator call unchanged. From the repository root run
 
 ```bash
 pixi run pytest -c pyproject.toml -o addopts='' --strict-markers -m slow \
-    -s /path/to/test_shifted_serial.py -k serial-interval
+    -s /path/to/test_shifted_serial.py -k 'constant and serial-interval'
 ```
 
 To check sensitivity to lag 3, keep the serial cutoff at day 6 and use
 `Delay(first_lag=2, pmf_vec=[0.4, 0.0, 0.6])` in the fitting call.
 Moving the lag-3 mass to lag 4 made the first fit fail the likelihood's
 support check because that series had onsets on day 3.
+
+## Recovery of R before and after a change
+
+Two fits can agree even if both assign infections to the wrong period.
+For each timing, simulate 100 outbreaks with the [model guide's change
+on infection day 3](model.md#change-r-on-given-days). Draw two independent
+lognormal values in SciPy. Check that the first CDF is 0.5 at 1 and 0.025
+at 0.2, and the second is 0.5 at 0.8 and 0.025 at 0.3. Set daily R directly
+to the first draw on days 0–2 and the second on days 3–6. In particular,
+an infection on day 2 still uses the first R if symptoms start on day 3.
+
+Use seed 12801 for symptom onset and 12802 for serial interval. Keep the
+same delays, eight initial onsets, complete reporting, four random streams
+and sampler limits as in the [constant-R check](#recovery-of-constant-r).
+Fit only the onset counts through day 6, including zeros, using
+`fit_model` with the two matching priors. For each period, rank its
+generating R against one random draw per chain from the corresponding
+`period_reproduction_number` column. Break ties uniformly. A failed fit
+stops the test and preserves evidence for both periods.
+
+Each histogram has five bins with 20 expected ranks each. Use Pearson's
+test with four degrees of freedom and reject at `p < 0.005` per histogram.
+The periods share data, so their ranks may be dependent. Under exact
+uniform ranks, summing the single-histogram false-rejection probabilities
+(about 0.4861% each) bounds the chance of any false rejection below 1.95%
+for the four new histograms and below 2.92% including both constant-R
+histograms.
+
+### Results with a change on day 3
+
+On 2027-01-02, `pixi run test-slow -s tests/test_parameter_recovery.py`
+passed all four tests with the same package versions as the constant-R
+run above. Both constant-R histograms and their reported diagnostics
+matched that run. All 200 two-period fits met the sampler limits.
+`pixi run check` passed with 504 tests and 100% line coverage. The
+EpiEstim comparison skipped without its inputs.
+
+| Timing | Infection days | Rank counts, 0–4 | Chi-square | p-value |
+|---|---|---|---:|---:|
+| Symptom onset | 0–2 | 20, 19, 20, 20, 21 | 0.1 | 0.998791 |
+| Symptom onset | 3–6 | 17, 25, 16, 22, 20 | 2.7 | 0.609215 |
+| Serial interval | 0–2 | 23, 16, 20, 21, 20 | 1.3 | 0.861376 |
+| Serial interval | 3–6 | 19, 21, 18, 19, 23 | 0.8 | 0.938448 |
+
+The diagnostics below cover both periods across all 100 fits per timing.
+The last two columns count outbreaks with no onsets after day 0 and
+with zero onsets on day 6, respectively. All contributed to both ranks.
+
+| Timing | Max R-hat | Min bulk ESS | Min tail ESS | Divergences | No later onsets | Day 6 zero |
+|---|---:|---:|---:|---:|---:|---:|
+| Symptom onset | 1.00548 | 3361.07 | 1990.59 | 0 | 1 | 24 |
+| Serial interval | 1.00583 | 3217.38 | 2154.96 | 0 | 0 | 29 |
+
+### Swap the fitted periods
+
+In a temporary copy of `tests/test_parameter_recovery.py`, change only
+`samples=reproduction_number_samples[:, :, period]` to
+`samples=reproduction_number_samples[:, :, 1 - period]` in the call to
+`_posterior_rank`. Keep the generating values, seeds and fitted model
+unchanged. From the repository root run
+
+```bash
+pixi run pytest -c pyproject.toml -o addopts='' --strict-markers -m slow \
+    -s /path/to/test_swapped_periods.py -k piecewise
+```
+
+Both tests failed as expected. All four histograms rejected the swap,
+even though the sampler diagnostics matched the table above. Each
+timing saved both columns of ranks and generating values, the onset
+counts and diagnostics for all 100 outbreaks in `rank-failure.npz`.
+
+| Timing | Generating days | Rank counts, 0–4 | Chi-square | p-value |
+|---|---|---|---:|---:|
+| Symptom onset | 0–2 | 19, 10, 8, 10, 53 | 71.7 | 9.93071e-15 |
+| Symptom onset | 3–6 | 45, 13, 7, 14, 21 | 44.0 | 6.41578e-9 |
+| Serial interval | 0–2 | 33, 10, 8, 8, 41 | 49.9 | 3.78870e-10 |
+| Serial interval | 3–6 | 37, 17, 14, 8, 24 | 24.7 | 5.78022e-5 |
+
+This control tests a complete reversal of two periods with different
+priors. It does not establish sensitivity to a one-day error in the
+change date. Separate marginal ranks can also miss errors in how the
+two fitted values vary together.
 
 ## Shifted-gamma calendar-day delays
 
