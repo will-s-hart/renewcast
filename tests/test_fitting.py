@@ -2,7 +2,7 @@ import ctypes
 import warnings
 from dataclasses import replace
 from functools import partial
-from math import lgamma, log
+from math import expm1, lgamma, log
 from statistics import NormalDist
 from sys import _getframe
 from time import process_time
@@ -27,6 +27,8 @@ from renewcast import (
     Model,
     ModelFitter,
     PiecewiseReproductionNumber,
+    compute_additional_case_risk,
+    compute_additional_transmission_risk,
     fit_model,
     simulate_outbreak,
 )
@@ -46,6 +48,7 @@ SERIAL = Model(
     serial_interval=Delay(first_lag=2, pmf_vec=[0.4, 0.6]),
 )
 PADDED = replace(SERIAL, serial_interval=Delay(first_lag=1, pmf_vec=[0, 0.4, 0.6]))
+GUIDE_ONSET_COUNTS_VEC = (1, 0, 1, 2, 0, 1)
 
 _FIRST_REFIT_DAY = 11
 _LAST_REFIT_DAY = 70
@@ -278,13 +281,22 @@ def test_impossible_history(model, counts, day):
         fit_model(model=model, onset_counts_vec=counts, rng=default_rng(42))
 
 
-@pytest.mark.parametrize("model", [ONSET, SERIAL])
-def test_guide_fit(model):
-    counts = [1, 0, 1, 2, 0, 1]
-    fit = fit_model(model=model, onset_counts_vec=counts, rng=default_rng(42))
-    assert isinstance(fit, Fit)
+@pytest.fixture(
+    scope="module", params=[ONSET, SERIAL], ids=["symptom_onset", "serial_interval"]
+)
+def guide_fit(*, request: pytest.FixtureRequest) -> Fit:
+    model = request.param
+    fit = fit_model(
+        model=model, onset_counts_vec=GUIDE_ONSET_COUNTS_VEC, rng=default_rng(42)
+    )
     assert fit.model is model
-    np.testing.assert_array_equal(fit.onset_counts_vec, counts)
+    return fit
+
+
+def test_guide_fit(*, guide_fit: Fit) -> None:
+    fit = guide_fit
+    assert isinstance(fit, Fit)
+    np.testing.assert_array_equal(fit.onset_counts_vec, GUIDE_ONSET_COUNTS_VEC)
     xr.testing.assert_equal(fit.posterior, fit.inference_data.posterior.to_dataset())
     daily_da = fit.posterior["reproduction_number"]
     assert daily_da.dims == ("chain", "draw", "group", "day")
@@ -294,6 +306,103 @@ def test_guide_fit(model):
     assert (daily_da > 0).all()
     assert (daily_da == daily_da.isel(day=0)).all()
     assert np.isfinite(fit.diagnostics_ds.to_dataarray()).all()
+
+
+def test_guide_fit_risks(*, guide_fit: Fit) -> None:
+    fit = guide_fit
+    daily_da = fit.posterior["reproduction_number"]
+    last_da = daily_da.isel(day=-1, drop=True)
+    last_data_day = 5
+    incubation = fit.model.incubation_period
+    transmission = fit.model.onset_to_transmission
+    if transmission is None:
+        transmission = fit.model.serial_interval
+    assert transmission is not None
+    transmission_weights = dict(
+        enumerate(transmission.pmf_vec, start=transmission.first_lag)
+    )
+    remaining_infectiousness = sum(
+        count * weight
+        for onset_day, count in enumerate(GUIDE_ONSET_COUNTS_VEC)
+        for lag, weight in transmission_weights.items()
+        if onset_day + lag > last_data_day
+    )
+    incubation_weights = (
+        {0: 1.0}
+        if incubation is None
+        else dict(enumerate(incubation.pmf_vec, start=incubation.first_lag))
+    )
+    # Only infections through the cutoff that lead to later onsets count here.
+    incubating_weights_vec = [
+        sum(
+            count * transmission_weights.get(infection_day - onset_day, 0.0)
+            for onset_day, count in enumerate(GUIDE_ONSET_COUNTS_VEC)
+        )
+        * sum(
+            weight
+            for lag, weight in incubation_weights.items()
+            if infection_day + lag > last_data_day
+        )
+        for infection_day in range(last_data_day + 1)
+    ]
+    expected_incubating_samples = [
+        sum(
+            weight * reproduction_number
+            for weight, reproduction_number in zip(
+                incubating_weights_vec, reproduction_number_vec, strict=True
+            )
+        )
+        for reproduction_number_vec in daily_da.values.reshape(-1, last_data_day + 1)
+    ]
+
+    futures = [0.8, last_da] if incubation is None else [0.8, last_da, 0.0]
+    expected_coords = last_da.assign_coords(last_data_day=last_data_day).coords
+    for future in futures:
+        case_da = compute_additional_case_risk(
+            fit=fit, future_reproduction_number=future
+        )
+        transmission_da = compute_additional_transmission_risk(
+            fit=fit, future_reproduction_number=future
+        )
+        future_samples = np.broadcast_to(future, last_da.shape).ravel()
+        expected_case_samples = []
+        expected_transmission_samples = []
+        # Constant-future formulas in docs/specs/poisson.md#constant-r-and-bounds.
+        for future_reproduction_number, expected_incubating in zip(
+            future_samples, expected_incubating_samples, strict=True
+        ):
+            expected_remaining_infections = (
+                future_reproduction_number * remaining_infectiousness
+            )
+            expected_case_samples.append(
+                -expm1(-expected_remaining_infections - expected_incubating)
+            )
+            expected_transmission_samples.append(
+                -expm1(
+                    -expected_remaining_infections
+                    + expected_incubating * expm1(-future_reproduction_number)
+                )
+            )
+        for result_da, expected_samples in (
+            (case_da, expected_case_samples),
+            (transmission_da, expected_transmission_samples),
+        ):
+            assert result_da.dims == ("chain", "draw", "group")
+            xr.testing.assert_identical(
+                result_da.coords.to_dataset(), expected_coords.to_dataset()
+            )
+            # Allow float64 roundoff as in the specification's worked check.
+            np.testing.assert_allclose(
+                result_da.values,
+                np.reshape(expected_samples, last_da.shape),
+                rtol=0,
+                atol=1e-13,
+            )
+        if incubation is None:
+            xr.testing.assert_equal(case_da.rename(None), transmission_da.rename(None))
+        elif isinstance(future, float) and future == 0:
+            assert (transmission_da == 0).all()
+            assert (case_da > 0).all()
 
 
 def test_fit_model_uses_supplied_generator() -> None:
