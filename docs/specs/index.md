@@ -11,3 +11,11 @@ poisson
 windowed-reproduction-number
 continuous-delays
 ```
+
+## Design proposals
+
+```{toctree}
+:maxdepth: 1
+
+local-app
+```
